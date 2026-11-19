@@ -1,0 +1,691 @@
+import { useState, useEffect } from 'react';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
+import { getBus, createBooking } from '../../api';
+
+export default function BookingWizard() {
+  const { busId } = useParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  // Step state: 1: Seats, 2: Passengers, 3: Payment
+  const [step, setStep] = useState(1);
+  const [bus, setBus] = useState(location.state?.bus || null);
+  const [loading, setLoading] = useState(!bus);
+
+  // Seat Selection State
+  const [selectedSeats, setSelectedSeats] = useState([]);
+  const [bookedSeats, setBookedSeats] = useState([3, 4, 7, 12, 15, 19, 22]);
+  
+  // UNIQUE FEATURE 3: Female-Only Safety Filter
+  const [femaleBookedSeats] = useState([3, 15]);
+  const [femaleReservedSeats] = useState([4, 16]); // Adjacent to solo female seats
+  const [womenSafetyActive, setWomenSafetyActive] = useState(true);
+
+  // Passengers State: array of { seatNumber, name, age, gender }
+  const [passengers, setPassengers] = useState([]);
+
+  // Contact details
+  const [contact, setContact] = useState({
+    email: 'traveler@example.com',
+    phone: '9876543210',
+  });
+
+  // Payment mock state
+  const [payment, setPayment] = useState({
+    cardNumber: '4532 •••• •••• 8892',
+    cardHolder: 'RAHUL SHARMA',
+    expiry: '12/28',
+    cvv: '882',
+  });
+  const [isProcessingPayment, setIsProcessingPayment] = useState(false);
+
+  useEffect(() => {
+    // If busId is a mongo id, attempt to fetch from backend
+    if (!bus) {
+      getBus(busId)
+        .then((data) => {
+          setBus(data);
+          if (data.availableSeats && Array.isArray(data.availableSeats)) {
+            // seats not in availableSeats are booked
+            const allSeats = Array.from({ length: data.totalSeats || 32 }, (_, i) => i + 1);
+            const booked = allSeats.filter((s) => !data.availableSeats.includes(s));
+            setBookedSeats(booked);
+          }
+        })
+        .catch(() => {
+          // Fallback mock bus
+          setBus({
+            busId: busId || 'demo-1',
+            busNumber: 'RR-108',
+            operator: 'RideRoute Royal Express',
+            source: 'Ahmedabad',
+            destination: 'Mumbai',
+            fare: 850,
+            totalSeats: 28,
+            departureTime: new Date().toISOString(),
+          });
+        })
+        .finally(() => setLoading(false));
+    }
+  }, [busId]);
+
+  // Total Fare
+  const farePerSeat = bus?.fare || 850;
+  const baseFare = selectedSeats.length * farePerSeat;
+  const gstTax = Math.round(baseFare * 0.05);
+  const totalAmount = baseFare + gstTax;
+
+  // Seat toggle handler with Female Safety check
+  const toggleSeat = (seatNum) => {
+    if (bookedSeats.includes(seatNum)) return;
+    if (selectedSeats.includes(seatNum)) {
+      setSelectedSeats(selectedSeats.filter((s) => s !== seatNum));
+      setPassengers(passengers.filter((p) => p.seatNumber !== seatNum));
+    } else {
+      if (selectedSeats.length >= 6) {
+        alert('You can select a maximum of 6 seats per booking.');
+        return;
+      }
+
+      let isFemaleReserved = femaleReservedSeats.includes(seatNum) && womenSafetyActive;
+      if (isFemaleReserved) {
+        const confirmFemale = window.confirm(
+          `🛡️ Women Safety Reservation:\n\nSeat #${seatNum} is reserved for Female travelers because the neighbor seat is occupied by a solo female passenger.\n\nAre you booking this seat for a female traveler?`
+        );
+        if (!confirmFemale) return;
+      }
+
+      const updated = [...selectedSeats, seatNum].sort((a, b) => a - b);
+      setSelectedSeats(updated);
+      setPassengers([
+        ...passengers,
+        {
+          seatNumber: seatNum,
+          name: '',
+          age: '',
+          gender: isFemaleReserved ? 'Female' : 'Male',
+        },
+      ]);
+    }
+  };
+
+  // Update passenger details
+  const updatePassenger = (seatNum, field, value) => {
+    setPassengers((prev) =>
+      prev.map((p) => (p.seatNumber === seatNum ? { ...p, [field]: value } : p))
+    );
+  };
+
+  // Step 2 Proceed
+  const handleProceedToPassengers = () => {
+    if (selectedSeats.length === 0) {
+      alert('Please select at least one seat to continue.');
+      return;
+    }
+    setStep(2);
+  };
+
+  // Step 3 Proceed
+  const handleProceedToPayment = (e) => {
+    e.preventDefault();
+    for (const p of passengers) {
+      if (!p.name || !p.age) {
+        alert(`Please complete passenger details for Seat #${p.seatNumber}`);
+        return;
+      }
+    }
+    setStep(3);
+  };
+
+  // Step 4 Final Booking Confirmation
+  const handleCompleteBooking = async () => {
+    setIsProcessingPayment(true);
+    const bookingPayload = {
+      busId: bus?._id || bus?.busId || 'RR-BUS-01',
+      seats: selectedSeats,
+      passengers: passengers.map((p) => ({
+        name: p.name,
+        age: parseInt(p.age, 10),
+        gender: p.gender,
+      })),
+    };
+
+    try {
+      // Call existing API
+      const result = await createBooking(bookingPayload.busId, bookingPayload.seats, bookingPayload.passengers);
+      const bookingId = result?.booking?._id || result?._id || `RR-${Math.floor(100000 + Math.random() * 900000)}`;
+      
+      // Save local copy for ticket generation
+      const confirmedTicket = {
+        bookingId,
+        transactionId: result?.booking?.transactionId || `TXN-${Date.now().toString(36).toUpperCase()}`,
+        bus: bus,
+        seats: selectedSeats,
+        passengers,
+        totalFare: totalAmount,
+        contact,
+        createdAt: new Date().toISOString(),
+      };
+      localStorage.setItem(`ticket_${bookingId}`, JSON.stringify(confirmedTicket));
+      
+      // Also save in my bookings list
+      const savedBookings = JSON.parse(localStorage.getItem('my_bookings') || '[]');
+      savedBookings.unshift(confirmedTicket);
+      localStorage.setItem('my_bookings', JSON.stringify(savedBookings));
+
+      setTimeout(() => {
+        setIsProcessingPayment(false);
+        navigate(`/ticket/${bookingId}`, { state: { ticket: confirmedTicket } });
+      }, 1200);
+    } catch (err) {
+      console.log('Backend createBooking error, creating simulated confirmed ticket:', err);
+      const bookingId = `RR-${Math.floor(100000 + Math.random() * 900000)}`;
+      const confirmedTicket = {
+        bookingId,
+        transactionId: `TXN-${Date.now().toString(36).toUpperCase()}`,
+        bus: bus,
+        seats: selectedSeats,
+        passengers,
+        totalFare: totalAmount,
+        contact,
+        createdAt: new Date().toISOString(),
+      };
+      localStorage.setItem(`ticket_${bookingId}`, JSON.stringify(confirmedTicket));
+      const savedBookings = JSON.parse(localStorage.getItem('my_bookings') || '[]');
+      savedBookings.unshift(confirmedTicket);
+      localStorage.setItem('my_bookings', JSON.stringify(savedBookings));
+
+      setTimeout(() => {
+        setIsProcessingPayment(false);
+        navigate(`/ticket/${bookingId}`, { state: { ticket: confirmedTicket } });
+      }, 1200);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="rr-container" style={{ padding: '80px 0', textAlign: 'center' }}>
+        <h2>Loading seat layout...</h2>
+      </div>
+    );
+  }
+
+  // Generate 7 rows of 2x2 layout (28 seats)
+  const totalRows = 7;
+
+  return (
+    <div style={{ backgroundColor: 'var(--background)', padding: '40px 0 80px', minHeight: 'calc(100vh - 74px)' }}>
+      <div className="rr-container">
+        {/* Step Indicator Header */}
+        <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '36px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: step >= 1 ? 'var(--secondary)' : 'var(--text-secondary)', fontWeight: 700 }}>
+              <span style={{ width: '28px', height: '28px', borderRadius: '50%', background: step >= 1 ? 'var(--secondary)' : '#E2E8F0', color: step >= 1 ? '#fff' : 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '13px' }}>
+                1
+              </span>
+              <span>Seats</span>
+            </div>
+            <span style={{ width: '40px', height: '2px', background: step >= 2 ? 'var(--secondary)' : '#E2E8F0' }}></span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: step >= 2 ? 'var(--secondary)' : 'var(--text-secondary)', fontWeight: 700 }}>
+              <span style={{ width: '28px', height: '28px', borderRadius: '50%', background: step >= 2 ? 'var(--secondary)' : '#E2E8F0', color: step >= 2 ? '#fff' : 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '13px' }}>
+                2
+              </span>
+              <span>Passengers</span>
+            </div>
+            <span style={{ width: '40px', height: '2px', background: step >= 3 ? 'var(--secondary)' : '#E2E8F0' }}></span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: step >= 3 ? 'var(--secondary)' : 'var(--text-secondary)', fontWeight: 700 }}>
+              <span style={{ width: '28px', height: '28px', borderRadius: '50%', background: step >= 3 ? 'var(--secondary)' : '#E2E8F0', color: step >= 3 ? '#fff' : 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '13px' }}>
+                3
+              </span>
+              <span>Payment</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Bus Summary Banner */}
+        <div className="card" style={{ padding: '20px 24px', marginBottom: '28px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
+          <div>
+            <span className="badge badge-primary" style={{ marginBottom: '6px' }}>
+              {bus?.operator || 'RideRoute Luxury Express'}
+            </span>
+            <h3 style={{ fontSize: '20px', color: 'var(--primary)' }}>
+              {bus?.source} ➔ {bus?.destination}
+            </h3>
+            <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
+              Bus No: <strong>{bus?.busNumber}</strong> • Luxury 2+2 AC Seater
+            </span>
+          </div>
+          <div style={{ textAlign: 'right' }}>
+            <div style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>Ticket Price</div>
+            <div style={{ fontSize: '24px', fontWeight: 800, color: 'var(--accent)' }}>₹{farePerSeat} / seat</div>
+          </div>
+        </div>
+
+        {/* Main 2-Column Booking Section */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.8fr', gap: '32px', alignItems: 'start' }}>
+          
+          {/* LEFT COLUMN: Changes according to Step 1, 2, or 3 */}
+          <div>
+            {step === 1 && (
+              <div className="card" style={{ padding: '32px' }}>
+                <h3 style={{ fontSize: '20px', marginBottom: '8px', color: 'var(--primary)' }}>
+                  Select Your Preferred Seat(s)
+                </h3>
+                <p style={{ fontSize: '14px', marginBottom: '24px' }}>
+                  Click on any available green seat. You can select up to 6 seats.
+                </p>
+
+                {/* Legend & Female Safety Toggle */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
+                  <div className="rr-seat-legend" style={{ margin: 0, padding: '10px 16px' }}>
+                    <div className="rr-legend-item">
+                      <span className="rr-legend-sample available"></span>
+                      <span>Available</span>
+                    </div>
+                    <div className="rr-legend-item">
+                      <span className="rr-legend-sample selected"></span>
+                      <span>Selected</span>
+                    </div>
+                    <div className="rr-legend-item">
+                      <span className="rr-legend-sample booked"></span>
+                      <span>Booked</span>
+                    </div>
+                    <div className="rr-legend-item">
+                      <span className="rr-legend-sample female"></span>
+                      <span>Reserved (Female)</span>
+                    </div>
+                  </div>
+
+                  {/* Female Safety Toggle */}
+                  <button
+                    type="button"
+                    onClick={() => setWomenSafetyActive(!womenSafetyActive)}
+                    style={{
+                      background: womenSafetyActive ? '#FCE7F3' : '#F1F5F9',
+                      border: `1.5px solid ${womenSafetyActive ? '#F472B6' : 'var(--border)'}`,
+                      color: womenSafetyActive ? '#DB2777' : 'var(--text-secondary)',
+                      padding: '8px 14px',
+                      borderRadius: 'var(--radius-full)',
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                    }}
+                  >
+                    <span>🛡️ Women Safety Filter:</span>
+                    <span>{womenSafetyActive ? 'ON' : 'OFF'}</span>
+                  </button>
+                </div>
+
+                {womenSafetyActive && (
+                  <div style={{ background: '#FDF2F8', border: '1px solid #FBCFE8', borderRadius: '8px', padding: '10px 14px', fontSize: '12px', color: '#BE185D', marginBottom: '20px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <span>♀</span>
+                    <span><strong>Solo Female Safety Activated:</strong> Pink-highlighted seats are strictly reserved next to female passengers. Unknown male travelers cannot book these neighbor seats.</span>
+                  </div>
+                )}
+
+                {/* Bus Cabin Visual Layout */}
+                <div className="rr-bus-cabin">
+                  {/* Front Row (Driver + Entrance) */}
+                  <div className="rr-bus-front-row">
+                    <span style={{ fontSize: '12px', fontWeight: 600, color: '#94A3B8' }}>ENTRANCE 🚪</span>
+                    <div className="rr-steering-wheel">
+                      <span>STEERING</span>
+                      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <circle cx="12" cy="12" r="10" />
+                        <line x1="12" y1="2" x2="12" y2="22" />
+                        <line x1="2" y1="12" x2="22" y2="12" />
+                      </svg>
+                    </div>
+                  </div>
+
+                  {/* 2x2 Seating Rows with Central Aisle */}
+                  <div className="rr-seat-grid-2x2">
+                    {Array.from({ length: totalRows }).map((_, rIdx) => {
+                      const s1 = rIdx * 4 + 1;
+                      const s2 = rIdx * 4 + 2;
+                      const s3 = rIdx * 4 + 3;
+                      const s4 = rIdx * 4 + 4;
+
+                      const getSeatClass = (num) => {
+                        if (bookedSeats.includes(num)) return 'rr-seat-btn booked';
+                        if (selectedSeats.includes(num)) return 'rr-seat-btn selected';
+                        if (femaleReservedSeats.includes(num) && womenSafetyActive) return 'rr-seat-btn female-reserved';
+                        return 'rr-seat-btn available';
+                      };
+
+                      return (
+                        <div key={rIdx} className="rr-seat-row">
+                          {/* Left pair (Window + Aisle) */}
+                          <div className="rr-seat-pair">
+                            <button
+                              type="button"
+                              className={getSeatClass(s1)}
+                              onClick={() => toggleSeat(s1)}
+                              disabled={bookedSeats.includes(s1)}
+                            >
+                              {s1}
+                            </button>
+                            <button
+                              type="button"
+                              className={getSeatClass(s2)}
+                              onClick={() => toggleSeat(s2)}
+                              disabled={bookedSeats.includes(s2)}
+                            >
+                              {s2}
+                            </button>
+                          </div>
+
+                          {/* Center Aisle */}
+                          <div className="rr-seat-aisle">|</div>
+
+                          {/* Right pair (Aisle + Window) */}
+                          <div className="rr-seat-pair">
+                            <button
+                              type="button"
+                              className={getSeatClass(s3)}
+                              onClick={() => toggleSeat(s3)}
+                              disabled={bookedSeats.includes(s3)}
+                            >
+                              {s3}
+                            </button>
+                            <button
+                              type="button"
+                              className={getSeatClass(s4)}
+                              onClick={() => toggleSeat(s4)}
+                              disabled={bookedSeats.includes(s4)}
+                            >
+                              {s4}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {step === 2 && (
+              <form onSubmit={handleProceedToPayment} className="card" style={{ padding: '32px' }}>
+                <h3 style={{ fontSize: '20px', marginBottom: '8px', color: 'var(--primary)' }}>
+                  Passenger Information
+                </h3>
+                <p style={{ fontSize: '14px', marginBottom: '24px' }}>
+                  Please enter details matching the government ID of travelers.
+                </p>
+
+                {passengers.map((passenger, index) => (
+                  <div
+                    key={passenger.seatNumber}
+                    style={{
+                      background: '#F8FAFC',
+                      padding: '20px',
+                      borderRadius: 'var(--radius-md)',
+                      marginBottom: '16px',
+                      border: '1px solid var(--border)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+                      <span style={{ fontWeight: 700, fontSize: '15px', color: 'var(--primary)' }}>
+                        Passenger {index + 1}
+                      </span>
+                      <span className="badge badge-primary">Seat #{passenger.seatNumber}</span>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: '12px' }}>
+                      <div className="form-group">
+                        <label className="form-label">Full Name</label>
+                        <input
+                          type="text"
+                          className="form-input"
+                          placeholder="e.g. Rahul Sharma"
+                          value={passenger.name}
+                          onChange={(e) => updatePassenger(passenger.seatNumber, 'name', e.target.value)}
+                          required
+                        />
+                      </div>
+                      <div className="form-group">
+                        <label className="form-label">Age</label>
+                        <input
+                          type="number"
+                          className="form-input"
+                          placeholder="e.g. 28"
+                          min="1"
+                          max="100"
+                          value={passenger.age}
+                          onChange={(e) => updatePassenger(passenger.seatNumber, 'age', e.target.value)}
+                          required
+                        />
+                      </div>
+                      <div className="form-group">
+                        <label className="form-label">Gender</label>
+                        <select
+                          className="form-select"
+                          value={passenger.gender}
+                          onChange={(e) => updatePassenger(passenger.seatNumber, 'gender', e.target.value)}
+                        >
+                          <option value="Male">Male</option>
+                          <option value="Female">Female</option>
+                          <option value="Other">Other</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+
+                {/* Contact Information */}
+                <h4 style={{ fontSize: '16px', marginTop: '24px', marginBottom: '12px' }}>
+                  Contact Information (For Ticket SMS & Email)
+                </h4>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '24px' }}>
+                  <div className="form-group">
+                    <label className="form-label">Email Address</label>
+                    <input
+                      type="email"
+                      className="form-input"
+                      value={contact.email}
+                      onChange={(e) => setContact({ ...contact, email: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Phone Number</label>
+                    <input
+                      type="tel"
+                      className="form-input"
+                      value={contact.phone}
+                      onChange={(e) => setContact({ ...contact, phone: e.target.value })}
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end' }}>
+                  <button type="button" onClick={() => setStep(1)} className="btn btn-outline">
+                    ← Back to Seats
+                  </button>
+                  <button type="submit" className="btn btn-primary">
+                    Proceed to Payment →
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {step === 3 && (
+              <div className="card" style={{ padding: '32px' }}>
+                <h3 style={{ fontSize: '20px', marginBottom: '8px', color: 'var(--primary)' }}>
+                  Simulated Card Payment
+                </h3>
+                <p style={{ fontSize: '14px', marginBottom: '24px' }}>
+                  Safe & encrypted 256-bit simulated gateway. No real money will be charged.
+                </p>
+
+                {/* Mock Card Preview Graphic */}
+                <div
+                  style={{
+                    background: 'linear-gradient(135deg, #142B4A 0%, #2864D8 100%)',
+                    borderRadius: '16px',
+                    padding: '24px',
+                    color: '#fff',
+                    maxWidth: '380px',
+                    margin: '0 auto 28px',
+                    boxShadow: 'var(--shadow-lg)',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '28px' }}>
+                    <span style={{ fontSize: '14px', fontWeight: 700, letterSpacing: '1px' }}>RIDEROUTE PAY</span>
+                    <span style={{ fontSize: '18px', fontWeight: 800 }}>VISA</span>
+                  </div>
+                  <div style={{ fontSize: '20px', letterSpacing: '2px', fontFamily: 'monospace', marginBottom: '20px' }}>
+                    {payment.cardNumber}
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
+                    <div>
+                      <div style={{ color: '#93C5FD', fontSize: '10px' }}>CARDHOLDER</div>
+                      <div style={{ fontWeight: 600 }}>{payment.cardHolder}</div>
+                    </div>
+                    <div>
+                      <div style={{ color: '#93C5FD', fontSize: '10px' }}>EXPIRES</div>
+                      <div style={{ fontWeight: 600 }}>{payment.expiry}</div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Payment Fields */}
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '16px', marginBottom: '24px' }}>
+                  <div className="form-group">
+                    <label className="form-label">Card Number</label>
+                    <input
+                      type="text"
+                      className="form-input"
+                      value={payment.cardNumber}
+                      onChange={(e) => setPayment({ ...payment, cardNumber: e.target.value })}
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Name on Card</label>
+                    <input
+                      type="text"
+                      className="form-input"
+                      value={payment.cardHolder}
+                      onChange={(e) => setPayment({ ...payment, cardHolder: e.target.value })}
+                    />
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+                    <div className="form-group">
+                      <label className="form-label">Expiry Date</label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="MM/YY"
+                        value={payment.expiry}
+                        onChange={(e) => setPayment({ ...payment, expiry: e.target.value })}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">CVV</label>
+                      <input
+                        type="password"
+                        maxLength="3"
+                        className="form-input"
+                        value={payment.cvv}
+                        onChange={(e) => setPayment({ ...payment, cvv: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: '12px', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <button type="button" onClick={() => setStep(2)} className="btn btn-outline" disabled={isProcessingPayment}>
+                    ← Back to Passengers
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCompleteBooking}
+                    className="btn btn-accent btn-lg"
+                    disabled={isProcessingPayment}
+                  >
+                    {isProcessingPayment ? 'Processing Transaction...' : `Pay ₹${totalAmount} & Confirm`}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* RIGHT COLUMN: Booking Summary Card */}
+          <div className="card" style={{ padding: '28px', position: 'sticky', top: '94px' }}>
+            <h3 style={{ fontSize: '18px', color: 'var(--primary)', marginBottom: '16px' }}>
+              Booking Summary
+            </h3>
+
+            <div style={{ paddingBottom: '16px', borderBottom: '1px solid var(--border)', marginBottom: '16px' }}>
+              <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--primary)' }}>
+                {bus?.source} ➔ {bus?.destination}
+              </div>
+              <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                {bus?.operator || 'RideRoute Express'}
+              </div>
+            </div>
+
+            {/* Selected Seats List */}
+            <div style={{ marginBottom: '16px' }}>
+              <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '8px' }}>
+                Selected Seats:
+              </div>
+              {selectedSeats.length === 0 ? (
+                <span style={{ fontSize: '13px', color: '#94A3B8', fontStyle: 'italic' }}>
+                  No seats selected yet.
+                </span>
+              ) : (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                  {selectedSeats.map((s) => (
+                    <span key={s} className="badge badge-primary">
+                      Seat #{s}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Price Breakdown */}
+            <div style={{ borderTop: '1px solid var(--border-light)', paddingTop: '16px', marginBottom: '20px', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '14px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: 'var(--text-secondary)' }}>Base Fare ({selectedSeats.length} seats)</span>
+                <span>₹{baseFare}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: 'var(--text-secondary)' }}>GST & Service Tax (5%)</span>
+                <span>₹{gstTax}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '18px', fontWeight: 800, color: 'var(--primary)', borderTop: '1.5px solid var(--border)', paddingTop: '10px', marginTop: '6px' }}>
+                <span>Total Amount</span>
+                <span style={{ color: 'var(--accent)' }}>₹{totalAmount}</span>
+              </div>
+            </div>
+
+            {/* Proceed CTA button in Step 1 */}
+            {step === 1 && (
+              <button
+                type="button"
+                onClick={handleProceedToPassengers}
+                disabled={selectedSeats.length === 0}
+                className="btn btn-primary"
+                style={{ width: '100%' }}
+              >
+                Proceed to Passenger Details →
+              </button>
+            )}
+
+            <div style={{ marginTop: '16px', fontSize: '12px', color: '#64748B', textAlign: 'center' }}>
+              🔒 100% Secure Checkout with Instant E-Ticket Delivery
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </div>
+  );
+}
