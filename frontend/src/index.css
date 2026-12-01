@@ -1295,36 +1295,8 @@ a {
 }
 
 /* ========================================================
-   UNIQUE FEATURES: FEMALE-SAFETY SEAT, REST STOP & WHATSAPP
+   UNIQUE FEATURES: REST STOP & WHATSAPP SIMULATOR
    ======================================================== */
-
-/* Female-Reserved Seat Styles */
-.rr-seat-btn.female-reserved {
-  background: #FDF2F8 !important;
-  border: 1.5px solid #F472B6 !important;
-  color: #DB2777 !important;
-  position: relative;
-}
-
-.rr-seat-btn.female-reserved::after {
-  content: '♀';
-  position: absolute;
-  top: 1px;
-  right: 3px;
-  font-size: 10px;
-  font-weight: 800;
-  color: #DB2777;
-}
-
-.rr-seat-btn.female-reserved:hover {
-  background: #FCE7F3 !important;
-  border-color: #DB2777 !important;
-}
-
-.rr-legend-sample.female {
-  background: #FDF2F8;
-  border: 1.5px solid #F472B6;
-}
 
 /* Highway Rest-Stop Preview */
 .rr-rest-stop-box {

@@ -2,6 +2,9 @@ const mongoose = require('mongoose');
 
 const BusSchema = new mongoose.Schema({
   busNumber: { type: String, required: true },
+  operator: { type: String, default: 'RideRoute Express' },
+  busType: { type: String, default: 'Volvo Multi-Axle AC Sleeper (2+1)' },
+  rating: { type: Number, default: 4.8 },
   source: { type: String, required: true },
   destination: { type: String, required: true },
   departureTime: { type: Date, required: true },
@@ -10,6 +13,22 @@ const BusSchema = new mongoose.Schema({
   // Store the numbers of seats that are still free. Initially it will be [1,2,...,totalSeats]
   availableSeats: { type: [Number], default: [] },
   fare: { type: Number, required: true },
+  restStop: {
+    name: { type: String, default: 'Highway Food Plaza' },
+    time: { type: String, default: '' },
+    duration: { type: String, default: '30 mins Dinner & Rest Break' },
+    hygiene: { type: String, default: '4.8 ★ Hygiene Rated' },
+    partners: { type: [String], default: ['Pure Veg Dining', 'Clean Washrooms', '24/7 Chai & Snacks'] },
+  },
+  halts: [
+    {
+      location: { type: String, required: true },
+      offsetMinutes: { type: Number, required: true },
+      duration: { type: String, required: true },
+      hygiene: { type: String, default: '4.8 ★ Hygiene Rated' },
+      amenities: { type: [String], default: [] },
+    },
+  ],
 });
 
 module.exports = mongoose.model('Bus', BusSchema);
