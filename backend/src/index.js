@@ -16,6 +16,20 @@ app.use(express.json());
 // Connect to MongoDB
 dbConnect();
 
+// Health check endpoints
+app.get('/', (req, res) => {
+  res.json({ status: 'ok', service: 'RideRoute API' });
+});
+
+app.get('/api/health', (req, res) => {
+  const states = ['disconnected', 'connected', 'connecting', 'disconnecting'];
+  res.json({
+    status: 'ok',
+    service: 'RideRoute API',
+    database: states[mongoose.connection.readyState] || 'unknown',
+  });
+});
+
 // API routes
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
