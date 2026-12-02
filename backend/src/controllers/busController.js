@@ -1,5 +1,6 @@
 const Bus = require('../models/Bus');
 const mongoose = require('mongoose');
+const { calculateDynamicFare } = require('../utils/farePricing');
 
 // Helper to zero out time part of a Date for comparison
 function startOfDay(date) {
@@ -23,7 +24,13 @@ async function getBusById(req, res, next) {
       return res.status(404).json({ error: 'Bus not found' });
     }
 
-    res.json(bus);
+    const pricing = calculateDynamicFare(bus);
+    res.json({
+      ...bus.toObject(),
+      baseFare: pricing.baseFare,
+      fare: pricing.suggestedFare,
+      pricing,
+    });
   } catch (err) {
     next(err);
   }
@@ -47,18 +54,29 @@ async function searchBuses(req, res, next) {
       source: { $regex: sourceRegex },
       destination: { $regex: destRegex },
       departureTime: { $gte: dayStart, $lt: dayEnd },
-    }).select('busNumber source destination departureTime arrivalTime fare availableSeats');
+    }).select('-__v');
 
-    const result = buses.map((b) => ({
-      busId: b._id,
-      busNumber: b.busNumber,
-      source: b.source,
-      destination: b.destination,
-      departureTime: b.departureTime,
-      arrivalTime: b.arrivalTime,
-      fare: b.fare,
-      seatsAvailable: b.availableSeats.length,
-    }));
+    const result = buses.map((b) => {
+      const pricing = calculateDynamicFare(b);
+      return {
+        busId: b._id,
+        busNumber: b.busNumber,
+        operator: b.operator,
+        busType: b.busType,
+        rating: b.rating,
+        source: b.source,
+        destination: b.destination,
+        departureTime: b.departureTime,
+        arrivalTime: b.arrivalTime,
+        totalSeats: b.totalSeats,
+        baseFare: pricing.baseFare,
+        fare: pricing.suggestedFare,
+        pricing,
+        seatsAvailable: b.availableSeats.length,
+        restStop: b.restStop,
+        halts: b.halts || [],
+      };
+    });
 
     res.json(result);
   } catch (err) {

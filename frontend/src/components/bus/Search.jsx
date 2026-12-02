@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { searchBuses } from '../../api';
+import { getRouteHalts } from '../../utils/routeStops';
+import { getBusPricing } from '../../utils/farePricing';
 
 export default function Search() {
   const navigate = useNavigate();
@@ -85,15 +87,9 @@ export default function Search() {
         departureTime: depDate.toISOString(),
         arrivalTime: arrDate.toISOString(),
         fare: op.fare,
-        seatsAvailable: 24 - i * 3,
+        totalSeats: 28,
+        seatsAvailable: 24 - i * 4,
         amenities: ['WiFi', 'Charging Point', 'Reading Light', 'Water Bottle', 'Blanket'],
-        restStop: {
-          name: i % 2 === 0 ? 'FoodMall Grand Highway Oasis' : 'Honest Express Pure Veg Plaza',
-          time: i % 2 === 0 ? '00:15 AM' : '20:30 PM',
-          duration: '35 mins Dinner & Rest Break',
-          hygiene: '4.9 ★ Hygiene Rated',
-          partners: ['Pure Veg Dining', 'Clean Washrooms', '24/7 Chai & Snacks', 'Baby Care Room'],
-        },
       };
     });
   }
@@ -283,17 +279,31 @@ export default function Search() {
                 {filteredBuses.map((bus) => {
                   const depTimeStr = new Date(bus.departureTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
                   const arrTimeStr = new Date(bus.arrivalTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                  const pricing = getBusPricing(bus);
+                  const isDiscounted = pricing.suggestedFare < pricing.baseFare;
+                  const isSurged = pricing.suggestedFare > pricing.baseFare;
 
                   return (
                     <div key={bus.busId} className="rr-bus-card">
                       {/* Top Bar */}
                       <div className="rr-bus-card-top">
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
                           <span className="rr-bus-operator-name">
                             {bus.operator || `Bus #${bus.busNumber}`}
                           </span>
                           <span className="badge badge-primary" style={{ fontSize: '11px' }}>
                             ★ {bus.rating || '4.8'}
+                          </span>
+                          <span
+                            className="badge"
+                            style={{
+                              fontSize: '11px',
+                              backgroundColor: isDiscounted ? '#DCFCE7' : isSurged ? '#FEF2F2' : '#EFF6FF',
+                              color: isDiscounted ? '#166534' : isSurged ? '#DC2626' : '#1D4ED8',
+                            }}
+                          >
+                            {isDiscounted ? '✨ ' : isSurged ? '🔥 ' : '📊 '}
+                            {pricing.pricingLabel} • {pricing.occupancyPercent}% Full
                           </span>
                         </div>
                         <span className="rr-bus-type-pill">
@@ -328,8 +338,20 @@ export default function Search() {
 
                         {/* Fare & CTA */}
                         <div className="rr-bus-fare-col">
-                          <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Starting from</span>
-                          <span className="rr-bus-price">₹{bus.fare}</span>
+                          <span style={{ fontSize: '11px', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                            Suggested Fare ({pricing.demandLevel})
+                          </span>
+                          <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px' }}>
+                            {pricing.suggestedFare !== pricing.baseFare && (
+                              <span style={{ fontSize: '14px', color: '#94A3B8', textDecoration: 'line-through' }}>
+                                ₹{pricing.baseFare}
+                              </span>
+                            )}
+                            <span className="rr-bus-price">₹{pricing.suggestedFare}</span>
+                          </div>
+                          <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
+                            {pricing.reason}
+                          </span>
                           <span style={{ fontSize: '12px', color: 'var(--success)', fontWeight: 600, marginBottom: '6px' }}>
                             {bus.seatsAvailable} seats left
                           </span>
@@ -352,32 +374,48 @@ export default function Search() {
                         <span>🛡️ Insured Travel</span>
                       </div>
 
-                      {/* FEATURE 2: Highway Rest-Stop & Food Partner Preview */}
-                      {bus.restStop && (
-                        <div className="rr-rest-stop-box">
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                            <span style={{ fontSize: '20px' }}>🍽️</span>
-                            <div>
-                              <div style={{ fontWeight: 700, color: '#78350F' }}>
-                                Scheduled Halt: {bus.restStop.name} ({bus.restStop.duration})
+                      {/* Route Stops & Highway Halts Preview */}
+                      {(() => {
+                        const halts = getRouteHalts(bus);
+                        const mainHalt = halts[Math.min(1, halts.length - 1)] || halts[0];
+                        if (!mainHalt) return null;
+                        return (
+                          <div className="rr-rest-stop-box" style={{ flexDirection: 'column', alignItems: 'stretch', gap: '10px' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                <span style={{ fontSize: '20px' }}>🍽️</span>
+                                <div>
+                                  <div style={{ fontWeight: 700, color: '#78350F' }}>
+                                    Main Halt: {mainHalt.location} ({mainHalt.duration})
+                                  </div>
+                                  <div style={{ fontSize: '12px', color: '#92400E', marginTop: '2px' }}>
+                                    Scheduled at {mainHalt.scheduledTime} • {halts.length} highway stops on {bus.source} → {bus.destination}
+                                  </div>
+                                </div>
                               </div>
-                              <div style={{ fontSize: '12px', color: '#92400E', marginTop: '2px' }}>
-                                Verified hygienic partner stop • Scheduled around {bus.restStop.time}
+                              <div className="rr-rest-stop-amenities">
+                                <span className="rr-rest-stop-tag" style={{ background: '#DCFCE7', color: '#166534' }}>
+                                  {mainHalt.hygiene}
+                                </span>
+                                {(mainHalt.amenities || []).map((p, idx) => (
+                                  <span key={idx} className="rr-rest-stop-tag">
+                                    {p}
+                                  </span>
+                                ))}
                               </div>
                             </div>
+
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', paddingTop: '8px', borderTop: '1px dashed #FCD34D', fontSize: '12px' }}>
+                              <span style={{ fontWeight: 700, color: '#78350F' }}>All Stops:</span>
+                              {halts.map((h, idx) => (
+                                <span key={idx} style={{ background: '#FFF', border: '1px solid #FDE68A', borderRadius: '6px', padding: '2px 8px', color: '#78350F' }}>
+                                  {h.location} ({h.scheduledTime})
+                                </span>
+                              ))}
+                            </div>
                           </div>
-                          <div className="rr-rest-stop-amenities">
-                            <span className="rr-rest-stop-tag" style={{ background: '#DCFCE7', color: '#166534' }}>
-                              {bus.restStop.hygiene}
-                            </span>
-                            {bus.restStop.partners.map((p, idx) => (
-                              <span key={idx} className="rr-rest-stop-tag">
-                                {p}
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-                      )}
+                        );
+                      })()}
                     </div>
                   );
                 })}
