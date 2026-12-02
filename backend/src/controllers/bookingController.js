@@ -1,6 +1,7 @@
 const Booking = require('../models/Booking');
 const Bus = require('../models/Bus');
 const User = require('../models/User');
+const { calculateDynamicFare } = require('../utils/farePricing');
 
 // Helper to generate a UUID‑like transaction id
 function generateTransactionId() {
@@ -31,8 +32,9 @@ async function createBooking(req, res, next) {
       return res.status(409).json({ error: 'Some selected seats are already booked', unavailable });
     }
 
-    // Simple fare calculation (fare per seat * number of seats)
-    const totalFare = bus.fare * seats.length;
+    // Dynamic fare calculation based on occupancy & demand
+    const pricing = calculateDynamicFare(bus);
+    const totalFare = pricing.suggestedFare * seats.length;
     const transactionId = generateTransactionId();
 
     // Create booking document

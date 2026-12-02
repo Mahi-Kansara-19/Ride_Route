@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { getBus, createBooking } from '../../api';
+import { getRouteHalts } from '../../utils/routeStops';
+import { getBusPricing } from '../../utils/farePricing';
 
 export default function BookingWizard() {
   const { busId } = useParams();
@@ -15,11 +17,6 @@ export default function BookingWizard() {
   // Seat Selection State
   const [selectedSeats, setSelectedSeats] = useState([]);
   const [bookedSeats, setBookedSeats] = useState([3, 4, 7, 12, 15, 19, 22]);
-  
-  // UNIQUE FEATURE 3: Female-Only Safety Filter
-  const [femaleBookedSeats] = useState([3, 15]);
-  const [femaleReservedSeats] = useState([4, 16]); // Adjacent to solo female seats
-  const [womenSafetyActive, setWomenSafetyActive] = useState(true);
 
   // Passengers State: array of { seatNumber, name, age, gender }
   const [passengers, setPassengers] = useState([]);
@@ -69,13 +66,14 @@ export default function BookingWizard() {
     }
   }, [busId]);
 
-  // Total Fare
-  const farePerSeat = bus?.fare || 850;
+  // Dynamic Fare & Occupancy Calculation
+  const pricing = getBusPricing(bus);
+  const farePerSeat = pricing.suggestedFare;
   const baseFare = selectedSeats.length * farePerSeat;
   const gstTax = Math.round(baseFare * 0.05);
   const totalAmount = baseFare + gstTax;
 
-  // Seat toggle handler with Female Safety check
+  // Seat toggle handler
   const toggleSeat = (seatNum) => {
     if (bookedSeats.includes(seatNum)) return;
     if (selectedSeats.includes(seatNum)) {
@@ -87,14 +85,6 @@ export default function BookingWizard() {
         return;
       }
 
-      let isFemaleReserved = femaleReservedSeats.includes(seatNum) && womenSafetyActive;
-      if (isFemaleReserved) {
-        const confirmFemale = window.confirm(
-          `🛡️ Women Safety Reservation:\n\nSeat #${seatNum} is reserved for Female travelers because the neighbor seat is occupied by a solo female passenger.\n\nAre you booking this seat for a female traveler?`
-        );
-        if (!confirmFemale) return;
-      }
-
       const updated = [...selectedSeats, seatNum].sort((a, b) => a - b);
       setSelectedSeats(updated);
       setPassengers([
@@ -103,7 +93,7 @@ export default function BookingWizard() {
           seatNumber: seatNum,
           name: '',
           age: '',
-          gender: isFemaleReserved ? 'Female' : 'Male',
+          gender: 'Male',
         },
       ]);
     }
@@ -256,8 +246,20 @@ export default function BookingWizard() {
             </span>
           </div>
           <div style={{ textAlign: 'right' }}>
-            <div style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>Ticket Price</div>
-            <div style={{ fontSize: '24px', fontWeight: 800, color: 'var(--accent)' }}>₹{farePerSeat} / seat</div>
+            <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+              Suggested Fare • <strong>{pricing.pricingLabel}</strong>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: '8px' }}>
+              {pricing.suggestedFare !== pricing.baseFare && (
+                <span style={{ fontSize: '14px', color: '#94A3B8', textDecoration: 'line-through' }}>
+                  ₹{pricing.baseFare}
+                </span>
+              )}
+              <span style={{ fontSize: '24px', fontWeight: 800, color: 'var(--accent)' }}>₹{farePerSeat} / seat</span>
+            </div>
+            <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
+              {pricing.reason}
+            </div>
           </div>
         </div>
 
@@ -275,56 +277,21 @@ export default function BookingWizard() {
                   Click on any available green seat. You can select up to 6 seats.
                 </p>
 
-                {/* Legend & Female Safety Toggle */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
-                  <div className="rr-seat-legend" style={{ margin: 0, padding: '10px 16px' }}>
-                    <div className="rr-legend-item">
-                      <span className="rr-legend-sample available"></span>
-                      <span>Available</span>
-                    </div>
-                    <div className="rr-legend-item">
-                      <span className="rr-legend-sample selected"></span>
-                      <span>Selected</span>
-                    </div>
-                    <div className="rr-legend-item">
-                      <span className="rr-legend-sample booked"></span>
-                      <span>Booked</span>
-                    </div>
-                    <div className="rr-legend-item">
-                      <span className="rr-legend-sample female"></span>
-                      <span>Reserved (Female)</span>
-                    </div>
+                {/* Legend */}
+                <div className="rr-seat-legend">
+                  <div className="rr-legend-item">
+                    <span className="rr-legend-sample available"></span>
+                    <span>Available</span>
                   </div>
-
-                  {/* Female Safety Toggle */}
-                  <button
-                    type="button"
-                    onClick={() => setWomenSafetyActive(!womenSafetyActive)}
-                    style={{
-                      background: womenSafetyActive ? '#FCE7F3' : '#F1F5F9',
-                      border: `1.5px solid ${womenSafetyActive ? '#F472B6' : 'var(--border)'}`,
-                      color: womenSafetyActive ? '#DB2777' : 'var(--text-secondary)',
-                      padding: '8px 14px',
-                      borderRadius: 'var(--radius-full)',
-                      fontSize: '12px',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                    }}
-                  >
-                    <span>🛡️ Women Safety Filter:</span>
-                    <span>{womenSafetyActive ? 'ON' : 'OFF'}</span>
-                  </button>
+                  <div className="rr-legend-item">
+                    <span className="rr-legend-sample selected"></span>
+                    <span>Selected</span>
+                  </div>
+                  <div className="rr-legend-item">
+                    <span className="rr-legend-sample booked"></span>
+                    <span>Booked</span>
+                  </div>
                 </div>
-
-                {womenSafetyActive && (
-                  <div style={{ background: '#FDF2F8', border: '1px solid #FBCFE8', borderRadius: '8px', padding: '10px 14px', fontSize: '12px', color: '#BE185D', marginBottom: '20px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span>♀</span>
-                    <span><strong>Solo Female Safety Activated:</strong> Pink-highlighted seats are strictly reserved next to female passengers. Unknown male travelers cannot book these neighbor seats.</span>
-                  </div>
-                )}
 
                 {/* Bus Cabin Visual Layout */}
                 <div className="rr-bus-cabin">
@@ -352,7 +319,6 @@ export default function BookingWizard() {
                       const getSeatClass = (num) => {
                         if (bookedSeats.includes(num)) return 'rr-seat-btn booked';
                         if (selectedSeats.includes(num)) return 'rr-seat-btn selected';
-                        if (femaleReservedSeats.includes(num) && womenSafetyActive) return 'rr-seat-btn female-reserved';
                         return 'rr-seat-btn available';
                       };
 
@@ -628,7 +594,74 @@ export default function BookingWizard() {
               <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '4px' }}>
                 {bus?.operator || 'RideRoute Express'}
               </div>
+              <div style={{ marginTop: '10px', background: '#F8FAFC', border: '1px solid var(--border)', borderRadius: '8px', padding: '10px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontWeight: 600, marginBottom: '6px' }}>
+                  <span style={{ color: 'var(--primary)' }}>{pricing.demandLevel}</span>
+                  <span style={{ color: 'var(--secondary)' }}>{pricing.occupancyPercent}% Occupied</span>
+                </div>
+                <div style={{ width: '100%', height: '6px', background: '#E2E8F0', borderRadius: '999px', overflow: 'hidden' }}>
+                  <div
+                    style={{
+                      width: `${pricing.occupancyPercent}%`,
+                      height: '100%',
+                      background: pricing.occupancyPercent >= 80 ? '#EF4444' : pricing.occupancyPercent >= 60 ? '#F59E0B' : '#16A36A',
+                    }}
+                  />
+                </div>
+                <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '6px' }}>
+                  {pricing.pricingLabel} ({pricing.reason})
+                </div>
+              </div>
             </div>
+
+            {/* Route Stops & Scheduled Halts Timeline */}
+            {(() => {
+              const halts = getRouteHalts(bus);
+              const depStr = bus?.departureTime
+                ? new Date(bus.departureTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                : '--:--';
+              const arrStr = bus?.arrivalTime
+                ? new Date(bus.arrivalTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                : '--:--';
+              return (
+                <div style={{ paddingBottom: '16px', borderBottom: '1px solid var(--border)', marginBottom: '16px' }}>
+                  <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--primary)', marginBottom: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>Route Stops & Halts</span>
+                    <span className="badge badge-primary" style={{ fontSize: '10px', padding: '2px 8px' }}>
+                      {halts.length} Halts
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', borderLeft: '2px solid var(--border)', marginLeft: '6px', paddingLeft: '14px' }}>
+                    <div style={{ fontSize: '12px' }}>
+                      <strong style={{ color: 'var(--primary)' }}>{bus?.source} (Departure)</strong>
+                      <span style={{ color: 'var(--text-secondary)', marginLeft: '6px' }}>{depStr}</span>
+                    </div>
+                    {halts.map((halt, idx) => (
+                      <div key={idx} style={{ background: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: '8px', padding: '8px 10px', fontSize: '12px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, color: '#78350F' }}>
+                          <span>🍽️ {halt.location}</span>
+                          <span>{halt.scheduledTime}</span>
+                        </div>
+                        <div style={{ fontSize: '11px', color: '#92400E', marginTop: '2px' }}>
+                          {halt.duration} • {halt.hygiene}
+                        </div>
+                        {Array.isArray(halt.amenities) && halt.amenities.length > 0 && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '4px' }}>
+                            {halt.amenities.map((a, i) => (
+                              <span key={i} className="rr-rest-stop-tag" style={{ fontSize: '10px' }}>{a}</span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                    <div style={{ fontSize: '12px' }}>
+                      <strong style={{ color: 'var(--success)' }}>{bus?.destination} (Arrival)</strong>
+                      <span style={{ color: 'var(--text-secondary)', marginLeft: '6px' }}>{arrStr}</span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Selected Seats List */}
             <div style={{ marginBottom: '16px' }}>
