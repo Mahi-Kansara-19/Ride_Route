@@ -167,6 +167,25 @@ export default function Navbar() {
                       <span>My Bookings</span>
                     </Link>
 
+                    {user?.role === 'admin' && (
+                      <Link
+                        to="/admin"
+                        onClick={() => setProfileDropdownOpen(false)}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '10px',
+                          padding: '10px 16px',
+                          fontSize: '14px',
+                          fontWeight: 600,
+                          color: 'var(--secondary)',
+                        }}
+                      >
+                        <span>🛡️</span>
+                        <span>Admin Console</span>
+                      </Link>
+                    )}
+
                     <div style={{ borderTop: '1px solid var(--border-light)', margin: '4px 0' }}></div>
 
                     <button
