@@ -57,12 +57,18 @@ async function createBooking(req, res, next) {
       });
     }
 
-    // Dynamic fare calculation based on occupancy & demand
-    const pricing = calculateDynamicFare(updatedBus);
-    const totalFare = pricing.suggestedFare * uniqueSeats.length;
+    // Calculate dynamic fare from pre-booking occupancy + 5% GST using trusted backend data
+    const preBookingBus = {
+      ...updatedBus.toObject(),
+      availableSeats: [...updatedBus.availableSeats, ...uniqueSeats],
+    };
+    const pricing = calculateDynamicFare(preBookingBus);
+    const baseFare = pricing.suggestedFare * uniqueSeats.length;
+    const gstTax = Math.round(baseFare * 0.05);
+    const totalFare = baseFare + gstTax;
     const transactionId = generateTransactionId();
 
-    // Create booking document; roll back seats if save fails
+    // Create booking document in pending payment state; roll back seats if save fails
     const booking = new Booking({
       user: userId,
       bus: busId,
@@ -70,6 +76,10 @@ async function createBooking(req, res, next) {
       passengers,
       totalFare,
       transactionId,
+      status: 'PENDING',
+      paymentStatus: 'pending',
+      paymentAmount: totalFare,
+      paymentCurrency: 'INR',
     });
 
     try {

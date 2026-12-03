@@ -11,7 +11,23 @@ const BookingSchema = new mongoose.Schema({
   }],
   totalFare: { type: Number, required: true },
   transactionId: { type: String, required: true, unique: true },
-  status: { type: String, enum: ['CONFIRMED', 'CANCELLED'], default: 'CONFIRMED' },
+  status: {
+    type: String,
+    enum: ['PENDING', 'CONFIRMED', 'CANCELLED', 'FAILED'],
+    default: 'PENDING',
+  },
+  razorpayOrderId: { type: String, index: true },
+  razorpayPaymentId: { type: String, index: true },
+  paymentAmount: { type: Number },
+  paymentCurrency: { type: String, default: 'INR' },
+  paymentStatus: {
+    type: String,
+    enum: ['pending', 'successful', 'failed'],
+  },
+  paymentMethod: { type: String },
+  paymentTimestamp: { type: Date },
+  paymentFailureReason: { type: String },
+  processedWebhookEvents: { type: [String], default: [] },
   createdAt: { type: Date, default: Date.now },
 });
 
