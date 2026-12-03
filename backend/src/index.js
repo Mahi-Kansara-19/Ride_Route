@@ -9,9 +9,13 @@ const userRoutes = require('./routes/users');
 const busRoutes = require('./routes/buses');
 const bookingRoutes = require('./routes/bookings');
 const paymentRoutes = require('./routes/payments');
+const adminRoutes = require('./routes/admin');
+const { handleWebhook } = require('./controllers/paymentController');
 
 const app = express();
 app.use(cors());
+// Razorpay webhook verification requires the exact raw body before JSON parsing
+app.post('/api/payments/webhook', express.raw({ type: 'application/json' }), handleWebhook);
 app.use(express.json());
 
 // Connect to MongoDB
@@ -37,11 +41,14 @@ app.use('/api/users', userRoutes);
 app.use('/api/buses', busRoutes);
 app.use('/api/bookings', bookingRoutes);
 app.use('/api/payments', paymentRoutes);
+app.use('/api/admin', adminRoutes);
 
 // Global error handler (simple)
 app.use((err, req, res, next) => {
-  console.error(err);
-  res.status(err.status || 500).json({ error: err.message || 'Server error' });
+  console.error(err?.error?.description || err?.message || err);
+  const status = err.status || err.statusCode || 500;
+  const message = err.message || err?.error?.description || 'Server error';
+  res.status(status).json({ error: message });
 });
 
 const PORT = process.env.PORT || 5000;

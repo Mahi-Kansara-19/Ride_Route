@@ -4,9 +4,12 @@ const bcrypt = require('bcrypt');
 const SALT_ROUNDS = 10;
 
 const UserSchema = new mongoose.Schema({
-  name: { type: String, required: true },
-  email: { type: String, required: true, unique: true },
+  name: { type: String, required: true, trim: true },
+  email: { type: String, required: true, unique: true, trim: true, lowercase: true },
+  phone: { type: String, trim: true, default: '' },
   passwordHash: { type: String, required: true },
+  role: { type: String, enum: ['passenger', 'admin'], default: 'passenger' },
+  isActive: { type: Boolean, default: true },
   createdAt: { type: Date, default: Date.now },
 });
 

@@ -4,7 +4,9 @@
   "private": true,
   "scripts": {
     "start": "node src/index.js",
-    "seed": "node src/seed/seedData.js"
+    "seed": "node src/seed/seedData.js",
+    "seed:admin": "node src/seed/seedAdmin.js",
+    "seed:drivers": "node src/seed/seedDrivers.js"
   },
   "dependencies": {
     "@mapbox/node-pre-gyp": "2.0.3",

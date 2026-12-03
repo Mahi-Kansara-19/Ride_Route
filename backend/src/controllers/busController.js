@@ -54,6 +54,7 @@ async function searchBuses(req, res, next) {
       source: { $regex: sourceRegex },
       destination: { $regex: destRegex },
       departureTime: { $gte: dayStart, $lt: dayEnd },
+      isActive: { $ne: false },
     }).select('-__v');
 
     const result = buses.map((b) => {
