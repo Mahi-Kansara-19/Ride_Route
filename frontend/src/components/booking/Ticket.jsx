@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useParams, useLocation, Link, useNavigate } from 'react-router-dom';
+import { jsPDF } from 'jspdf';
 
 export default function Ticket() {
   const { bookingId } = useParams();
@@ -41,8 +42,72 @@ export default function Ticket() {
     }
   }, [bookingId]);
 
+  const buildTicketPdf = () => {
+    const doc = new jsPDF();
+    const busInfo = ticket?.bus || {};
+    const dep = busInfo.departureTime ? new Date(busInfo.departureTime) : new Date();
+
+    doc.setFillColor(20, 43, 74);
+    doc.rect(0, 0, 210, 34, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(20);
+    doc.text('RideRoute - Official Boarding Pass', 14, 16);
+    doc.setFontSize(11);
+    doc.text(`Booking ID: #${ticket.bookingId}   |   Status: CONFIRMED`, 14, 26);
+
+    doc.setTextColor(23, 32, 51);
+    doc.setFontSize(13);
+    doc.text(`${busInfo.source || 'Origin'}  ->  ${busInfo.destination || 'Destination'}`, 14, 48);
+
+    doc.setFontSize(11);
+    doc.text(`Operator: ${busInfo.operator || 'RideRoute Luxury Fleet'} (${busInfo.busNumber || 'RR-101'})`, 14, 58);
+    doc.text(`Departure: ${dep.toLocaleDateString('en-IN')} at ${dep.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`, 14, 66);
+    doc.text(`Seats: ${ticket.seats?.join(', ')}`, 14, 74);
+    doc.text(`Total Paid: Rs. ${ticket.totalFare}`, 14, 82);
+    doc.text(`Transaction ID: ${ticket.transactionId}`, 14, 90);
+
+    doc.setFontSize(12);
+    doc.text('Passenger Manifest:', 14, 106);
+    let y = 115;
+    (ticket.passengers || []).forEach((p, idx) => {
+      doc.setFontSize(10);
+      doc.text(`${idx + 1}. ${p.name} | Age: ${p.age} | Gender: ${p.gender} | Seat #${p.seatNumber}`, 16, y);
+      y += 8;
+    });
+
+    const fileName = `RideRoute_Ticket_${ticket.bookingId}.pdf`;
+    return { doc, fileName };
+  };
+
   const handlePrint = () => {
-    window.print();
+    const { doc, fileName } = buildTicketPdf();
+    doc.save(fileName);
+  };
+
+  const handleSendToWhatsApp = async () => {
+    const { doc, fileName } = buildTicketPdf();
+    const pdfBlob = doc.output('blob');
+    const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' });
+
+    // On supported browsers/devices, share the actual PDF file directly to WhatsApp
+    if (navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
+      try {
+        await navigator.share({
+          files: [pdfFile],
+          title: `RideRoute Ticket #${ticket.bookingId}`,
+        });
+        return;
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+      }
+    }
+
+    // Fallback: download the real PDF file and open WhatsApp chat to attach it
+    doc.save(fileName);
+    const rawPhone = String(ticket?.contact?.phone || '').replace(/\D/g, '');
+    const waPhone = rawPhone.length === 10 ? `91${rawPhone}` : rawPhone;
+    const waUrl = waPhone ? `https://wa.me/${waPhone}` : 'https://wa.me/';
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
   };
 
   if (!ticket) {
@@ -259,9 +324,9 @@ export default function Ticket() {
             Download / Print Ticket (PDF)
           </button>
 
-          {/* FEATURE 1: Instant WhatsApp / SMS Boarding Pass Simulator */}
+          {/* Direct WhatsApp Ticket & PDF Share */}
           <button
-            onClick={() => setShowWhatsappModal(true)}
+            onClick={handleSendToWhatsApp}
             className="btn btn-lg"
             style={{
               backgroundColor: '#25D366',
@@ -269,7 +334,7 @@ export default function Ticket() {
               boxShadow: '0 4px 14px rgba(37, 211, 102, 0.4)',
             }}
           >
-            💬 Send to WhatsApp / SMS
+            💬 Send Ticket & PDF to WhatsApp
           </button>
 
           <Link to="/dashboard" className="btn btn-outline btn-lg">
