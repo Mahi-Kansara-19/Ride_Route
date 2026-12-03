@@ -8,43 +8,23 @@ const authHeaders = () => {
 };
 
 export const register = async (name, email, password) => {
-  try {
-    const { data } = await axios.post(`${API_BASE}/auth/register`, { name, email, password });
-    if (data.token) {
-      localStorage.setItem('token', data.token);
-    }
-    const userObj = data.user || { name, email, createdAt: new Date().toISOString() };
-    localStorage.setItem('user', JSON.stringify(userObj));
-    return data;
-  } catch (err) {
-    // If backend is unreachable, still cleanly register and sign in locally
-    const userObj = { name, email, createdAt: new Date().toISOString() };
-    localStorage.setItem('token', 'simulated_jwt_token_' + Date.now());
-    localStorage.setItem('user', JSON.stringify(userObj));
-    return { token: 'simulated_jwt_token', user: userObj };
+  const { data } = await axios.post(`${API_BASE}/auth/register`, { name, email, password });
+  if (data.token) {
+    localStorage.setItem('token', data.token);
   }
+  const userObj = data.user || { name, email, createdAt: new Date().toISOString() };
+  localStorage.setItem('user', JSON.stringify(userObj));
+  return data;
 };
 
 export const login = async (email, password) => {
-  try {
-    const { data } = await axios.post(`${API_BASE}/auth/login`, { email, password });
-    if (data.token) {
-      localStorage.setItem('token', data.token);
-    }
-    const userObj = data.user || { name: email.split('@')[0], email, createdAt: new Date().toISOString() };
-    localStorage.setItem('user', JSON.stringify(userObj));
-    return data;
-  } catch (err) {
-    // Check if there's already a saved user with this email
-    const savedUserStr = localStorage.getItem('user');
-    let userObj = savedUserStr ? JSON.parse(savedUserStr) : null;
-    if (!userObj || userObj.email !== email) {
-      userObj = { name: email.split('@')[0], email, createdAt: new Date().toISOString() };
-    }
-    localStorage.setItem('token', 'simulated_jwt_token_' + Date.now());
-    localStorage.setItem('user', JSON.stringify(userObj));
-    return { token: 'simulated_jwt_token', user: userObj };
+  const { data } = await axios.post(`${API_BASE}/auth/login`, { email, password });
+  if (data.token) {
+    localStorage.setItem('token', data.token);
   }
+  const userObj = data.user || { name: email.split('@')[0], email, createdAt: new Date().toISOString() };
+  localStorage.setItem('user', JSON.stringify(userObj));
+  return data;
 };
 
 export const getProfile = async () => {
@@ -103,5 +83,23 @@ export const listBookings = async () => {
 
 export const cancelBooking = async (bookingId) => {
   const { data } = await axios.delete(`${API_BASE}/bookings/${bookingId}`, { headers: authHeaders() });
+  return data;
+};
+
+export const createPaymentOrder = async (amount) => {
+  const { data } = await axios.post(
+    `${API_BASE}/payments/create-order`,
+    { amount },
+    { headers: authHeaders() }
+  );
+  return data;
+};
+
+export const verifyPayment = async (payload) => {
+  const { data } = await axios.post(
+    `${API_BASE}/payments/verify`,
+    payload,
+    { headers: authHeaders() }
+  );
   return data;
 };

@@ -29,9 +29,18 @@ export default function Search() {
   const [selectedTimeSlot, setSelectedTimeSlot] = useState('ALL');
   const [sortBy, setSortBy] = useState('PRICE_ASC');
 
+  const today = new Date().toISOString().split('T')[0];
+
   const fetchBuses = async (src, dest, dt) => {
     setLoading(true);
     setError('');
+
+    if (dt < today) {
+      setBuses([]);
+      setError('Past dates cannot be booked. Please select today or an upcoming date.');
+      setLoading(false);
+      return;
+    }
 
     if (!isValidIndianCity(src) || !isValidIndianCity(dest)) {
       setBuses([]);
@@ -149,6 +158,7 @@ export default function Search() {
               <label className="form-label">Date</label>
               <input
                 type="date"
+                min={today}
                 className="form-input"
                 value={form.date}
                 onChange={(e) => setForm({ ...form, date: e.target.value })}

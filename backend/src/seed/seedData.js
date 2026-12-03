@@ -1,6 +1,9 @@
+const dns = require('dns');
 require('dotenv').config();
 const mongoose = require('mongoose');
 const Bus = require('../models/Bus');
+
+dns.setServers(['8.8.8.8', '1.1.1.1']);
 
 function formatClock(depDate, offsetMinutes) {
   const dt = new Date(depDate.getTime() + offsetMinutes * 60 * 1000);

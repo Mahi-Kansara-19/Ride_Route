@@ -38,6 +38,11 @@ export default function Home() {
       return;
     }
 
+    if (form.date < today) {
+      setSearchError('Past dates cannot be booked. Please select today or an upcoming date.');
+      return;
+    }
+
     const params = new URLSearchParams({
       source: src,
       destination: dest,
