@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
-import { getBus, createBooking } from '../../api';
+import { getBus, createBooking, createPaymentOrder, verifyPayment } from '../../api';
 import { getRouteHalts } from '../../utils/routeStops';
 import { getBusPricing } from '../../utils/farePricing';
 
@@ -16,7 +16,8 @@ export default function BookingWizard() {
 
   // Seat Selection State
   const [selectedSeats, setSelectedSeats] = useState([]);
-  const [bookedSeats, setBookedSeats] = useState([3, 4, 7, 12, 15, 19, 22]);
+  const [bookedSeats, setBookedSeats] = useState([]);
+  const [seatError, setSeatError] = useState('');
 
   // Passengers State: array of { seatNumber, name, age, gender }
   const [passengers, setPassengers] = useState([]);
@@ -37,20 +38,18 @@ export default function BookingWizard() {
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
 
   useEffect(() => {
-    // If busId is a mongo id, attempt to fetch from backend
-    if (!bus) {
-      getBus(busId)
-        .then((data) => {
-          setBus(data);
-          if (data.availableSeats && Array.isArray(data.availableSeats)) {
-            // seats not in availableSeats are booked
-            const allSeats = Array.from({ length: data.totalSeats || 32 }, (_, i) => i + 1);
-            const booked = allSeats.filter((s) => !data.availableSeats.includes(s));
-            setBookedSeats(booked);
-          }
-        })
-        .catch(() => {
-          // Fallback mock bus
+    // Always fetch live bus details from backend so availableSeats / bookedSeats are up-to-date
+    getBus(busId)
+      .then((data) => {
+        setBus(data);
+        if (data.availableSeats && Array.isArray(data.availableSeats)) {
+          const allSeats = Array.from({ length: data.totalSeats || 28 }, (_, i) => i + 1);
+          const bookedFromDb = allSeats.filter((s) => !data.availableSeats.includes(s));
+          setBookedSeats(bookedFromDb);
+        }
+      })
+      .catch(() => {
+        if (!bus) {
           setBus({
             busId: busId || 'demo-1',
             busNumber: 'RR-108',
@@ -61,9 +60,9 @@ export default function BookingWizard() {
             totalSeats: 28,
             departureTime: new Date().toISOString(),
           });
-        })
-        .finally(() => setLoading(false));
-    }
+        }
+      })
+      .finally(() => setLoading(false));
   }, [busId]);
 
   // Dynamic Fare & Occupancy Calculation
@@ -75,7 +74,11 @@ export default function BookingWizard() {
 
   // Seat toggle handler
   const toggleSeat = (seatNum) => {
-    if (bookedSeats.includes(seatNum)) return;
+    setSeatError('');
+    if (bookedSeats.includes(seatNum)) {
+      setSeatError(`Seat #${seatNum} is already booked. Please select another seat.`);
+      return;
+    }
     if (selectedSeats.includes(seatNum)) {
       setSelectedSeats(selectedSeats.filter((s) => s !== seatNum));
       setPassengers(passengers.filter((p) => p.seatNumber !== seatNum));
@@ -127,9 +130,8 @@ export default function BookingWizard() {
     setStep(3);
   };
 
-  // Step 4 Final Booking Confirmation
-  const handleCompleteBooking = async () => {
-    setIsProcessingPayment(true);
+  // Step 4 Final Booking Confirmation (Razorpay + fallback)
+  const finalizeBooking = async (paymentRef) => {
     const bookingPayload = {
       busId: bus?._id || bus?.busId || 'RR-BUS-01',
       seats: selectedSeats,
@@ -141,15 +143,12 @@ export default function BookingWizard() {
     };
 
     try {
-      // Call existing API
       const result = await createBooking(bookingPayload.busId, bookingPayload.seats, bookingPayload.passengers);
       const bookingId = result?.booking?._id || result?._id || `RR-${Math.floor(100000 + Math.random() * 900000)}`;
-      
-      // Save local copy for ticket generation
       const confirmedTicket = {
         bookingId,
-        transactionId: result?.booking?.transactionId || `TXN-${Date.now().toString(36).toUpperCase()}`,
-        bus: bus,
+        transactionId: paymentRef || result?.booking?.transactionId || `TXN-${Date.now().toString(36).toUpperCase()}`,
+        bus,
         seats: selectedSeats,
         passengers,
         totalFare: totalAmount,
@@ -157,38 +156,79 @@ export default function BookingWizard() {
         createdAt: new Date().toISOString(),
       };
       localStorage.setItem(`ticket_${bookingId}`, JSON.stringify(confirmedTicket));
-      
-      // Also save in my bookings list
       const savedBookings = JSON.parse(localStorage.getItem('my_bookings') || '[]');
       savedBookings.unshift(confirmedTicket);
       localStorage.setItem('my_bookings', JSON.stringify(savedBookings));
-
-      setTimeout(() => {
-        setIsProcessingPayment(false);
-        navigate(`/ticket/${bookingId}`, { state: { ticket: confirmedTicket } });
-      }, 1200);
+      setIsProcessingPayment(false);
+      navigate(`/ticket/${bookingId}`, { state: { ticket: confirmedTicket } });
     } catch (err) {
-      console.log('Backend createBooking error, creating simulated confirmed ticket:', err);
-      const bookingId = `RR-${Math.floor(100000 + Math.random() * 900000)}`;
-      const confirmedTicket = {
-        bookingId,
-        transactionId: `TXN-${Date.now().toString(36).toUpperCase()}`,
-        bus: bus,
-        seats: selectedSeats,
-        passengers,
-        totalFare: totalAmount,
-        contact,
-        createdAt: new Date().toISOString(),
-      };
-      localStorage.setItem(`ticket_${bookingId}`, JSON.stringify(confirmedTicket));
-      const savedBookings = JSON.parse(localStorage.getItem('my_bookings') || '[]');
-      savedBookings.unshift(confirmedTicket);
-      localStorage.setItem('my_bookings', JSON.stringify(savedBookings));
-
-      setTimeout(() => {
+      const status = err?.response?.status;
+      const errMsg = err?.response?.data?.error;
+      if (status === 401) {
+        localStorage.removeItem('token');
+        alert('Your session has expired. Please log in again to complete your booking.');
         setIsProcessingPayment(false);
-        navigate(`/ticket/${bookingId}`, { state: { ticket: confirmedTicket } });
-      }, 1200);
+        navigate('/login');
+        return;
+      }
+      if (status === 409 || status === 400) {
+        setSeatError(errMsg || 'This seat is already booked. Please select another seat.');
+        setSelectedSeats([]);
+        setPassengers([]);
+        setStep(1);
+        getBus(busId).then((data) => {
+          setBus(data);
+          if (Array.isArray(data.availableSeats)) {
+            const allSeats = Array.from({ length: data.totalSeats || 28 }, (_, i) => i + 1);
+            setBookedSeats(allSeats.filter((s) => !data.availableSeats.includes(s)));
+          }
+        }).catch(() => {});
+        setIsProcessingPayment(false);
+        return;
+      }
+      alert(errMsg || 'Booking failed. Please ensure you are logged in and try again.');
+      setIsProcessingPayment(false);
+    }
+  };
+
+  const handleCompleteBooking = async () => {
+    setIsProcessingPayment(true);
+    try {
+      const order = await createPaymentOrder(totalAmount);
+      if (order?.keyId && window.Razorpay) {
+        const options = {
+          key: order.keyId,
+          amount: order.amount,
+          currency: order.currency || 'INR',
+          name: 'RideRoute',
+          description: `${bus?.source} to ${bus?.destination} (${selectedSeats.length} seat${selectedSeats.length > 1 ? 's' : ''})`,
+          order_id: order.orderId,
+          prefill: {
+            name: passengers[0]?.name || payment.cardHolder,
+            email: contact.email,
+            contact: contact.phone,
+          },
+          theme: { color: '#2864D8' },
+          handler: async (response) => {
+            try {
+              const verified = await verifyPayment(response);
+              await finalizeBooking(verified.paymentId || response.razorpay_payment_id);
+            } catch (e) {
+              alert('Payment verification failed. Please try again.');
+              setIsProcessingPayment(false);
+            }
+          },
+          modal: {
+            ondismiss: () => setIsProcessingPayment(false),
+          },
+        };
+        const rzp = new window.Razorpay(options);
+        rzp.open();
+        return;
+      }
+      await finalizeBooking(order?.orderId);
+    } catch (err) {
+      await finalizeBooking(`rzp_demo_${Date.now()}`);
     }
   };
 
@@ -293,6 +333,12 @@ export default function BookingWizard() {
                   </div>
                 </div>
 
+                {seatError && (
+                  <div style={{ marginBottom: '16px', padding: '10px 14px', borderRadius: '8px', background: '#FEF2F2', border: '1px solid #FECACA', color: '#DC2626', fontSize: '13px', fontWeight: 600, textAlign: 'center' }}>
+                    ⚠️ {seatError}
+                  </div>
+                )}
+
                 {/* Bus Cabin Visual Layout */}
                 <div className="rr-bus-cabin">
                   {/* Front Row (Driver + Entrance) */}
@@ -330,7 +376,6 @@ export default function BookingWizard() {
                               type="button"
                               className={getSeatClass(s1)}
                               onClick={() => toggleSeat(s1)}
-                              disabled={bookedSeats.includes(s1)}
                             >
                               {s1}
                             </button>
@@ -338,7 +383,6 @@ export default function BookingWizard() {
                               type="button"
                               className={getSeatClass(s2)}
                               onClick={() => toggleSeat(s2)}
-                              disabled={bookedSeats.includes(s2)}
                             >
                               {s2}
                             </button>
@@ -353,7 +397,6 @@ export default function BookingWizard() {
                               type="button"
                               className={getSeatClass(s3)}
                               onClick={() => toggleSeat(s3)}
-                              disabled={bookedSeats.includes(s3)}
                             >
                               {s3}
                             </button>
@@ -361,7 +404,6 @@ export default function BookingWizard() {
                               type="button"
                               className={getSeatClass(s4)}
                               onClick={() => toggleSeat(s4)}
-                              disabled={bookedSeats.includes(s4)}
                             >
                               {s4}
                             </button>
@@ -483,10 +525,10 @@ export default function BookingWizard() {
             {step === 3 && (
               <div className="card" style={{ padding: '32px' }}>
                 <h3 style={{ fontSize: '20px', marginBottom: '8px', color: 'var(--primary)' }}>
-                  Simulated Card Payment
+                  Razorpay Secure Checkout
                 </h3>
                 <p style={{ fontSize: '14px', marginBottom: '24px' }}>
-                  Safe & encrypted 256-bit simulated gateway. No real money will be charged.
+                  Pay securely via UPI, Credit/Debit Card, NetBanking, or Wallets powered by Razorpay.
                 </p>
 
                 {/* Mock Card Preview Graphic */}
@@ -574,7 +616,7 @@ export default function BookingWizard() {
                     className="btn btn-accent btn-lg"
                     disabled={isProcessingPayment}
                   >
-                    {isProcessingPayment ? 'Processing Transaction...' : `Pay ₹${totalAmount} & Confirm`}
+                    {isProcessingPayment ? 'Opening Razorpay...' : `Pay ₹${totalAmount} via Razorpay`}
                   </button>
                 </div>
               </div>

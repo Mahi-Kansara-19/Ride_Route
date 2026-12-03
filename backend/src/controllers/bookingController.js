@@ -22,35 +22,64 @@ async function createBooking(req, res, next) {
     if (!busId || !Array.isArray(seats) || seats.length === 0 || !Array.isArray(passengers) || passengers.length === 0) {
       return res.status(400).json({ error: 'busId, seats and passengers are required' });
     }
-    // Verify bus exists
-    const bus = await Bus.findById(busId);
-    if (!bus) return res.status(404).json({ error: 'Bus not found' });
+    // Validate seats array (unique positive integers)
+    const uniqueSeats = [...new Set(seats.map(Number))].filter((n) => Number.isInteger(n) && n > 0);
+    if (uniqueSeats.length !== seats.length) {
+      return res.status(400).json({ error: 'Invalid or duplicate seat numbers provided' });
+    }
 
-    // Ensure requested seats are actually available
-    const unavailable = seats.filter(s => !bus.availableSeats.includes(s));
-    if (unavailable.length) {
-      return res.status(409).json({ error: 'Some selected seats are already booked', unavailable });
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+
+    // Atomically lock requested seats only if bus is valid, not in the past, and all seats are available
+    const updatedBus = await Bus.findOneAndUpdate(
+      {
+        _id: busId,
+        departureTime: { $gte: startOfToday },
+        availableSeats: { $all: uniqueSeats },
+      },
+      {
+        $pull: { availableSeats: { $in: uniqueSeats } },
+      },
+      { new: true }
+    );
+
+    if (!updatedBus) {
+      const existingBus = await Bus.findById(busId);
+      if (!existingBus) return res.status(404).json({ error: 'Bus not found' });
+      if (new Date(existingBus.departureTime) < startOfToday) {
+        return res.status(400).json({ error: 'Cannot book buses for past dates' });
+      }
+      const unavailable = uniqueSeats.filter((s) => !existingBus.availableSeats.includes(s));
+      return res.status(409).json({
+        error: 'This seat is already booked. Please select another seat.',
+        unavailable,
+      });
     }
 
     // Dynamic fare calculation based on occupancy & demand
-    const pricing = calculateDynamicFare(bus);
-    const totalFare = pricing.suggestedFare * seats.length;
+    const pricing = calculateDynamicFare(updatedBus);
+    const totalFare = pricing.suggestedFare * uniqueSeats.length;
     const transactionId = generateTransactionId();
 
-    // Create booking document
+    // Create booking document; roll back seats if save fails
     const booking = new Booking({
       user: userId,
       bus: busId,
-      seats,
+      seats: uniqueSeats,
       passengers,
       totalFare,
       transactionId,
     });
-    await booking.save();
 
-    // Update bus's availableSeats by removing booked seats
-    bus.availableSeats = bus.availableSeats.filter(s => !seats.includes(s));
-    await bus.save();
+    try {
+      await booking.save();
+    } catch (saveErr) {
+      await Bus.findByIdAndUpdate(busId, {
+        $addToSet: { availableSeats: { $each: uniqueSeats } },
+      });
+      throw saveErr;
+    }
 
     res.status(201).json({ booking, transactionId });
   } catch (err) {
@@ -103,14 +132,10 @@ async function cancelBooking(req, res, next) {
     // Mark cancelled
     booking.status = 'CANCELLED';
     await booking.save();
-    // Restore seats to the bus
-    const bus = await Bus.findById(booking.bus);
-    if (bus) {
-      bus.availableSeats = bus.availableSeats.concat(booking.seats);
-      // Keep seats array sorted for consistency (optional)
-      bus.availableSeats.sort((a, b) => a - b);
-      await bus.save();
-    }
+    // Atomically restore seats to the bus without affecting other bookings
+    await Bus.findByIdAndUpdate(booking.bus, {
+      $addToSet: { availableSeats: { $each: booking.seats } },
+    });
     res.json({ message: 'Booking cancelled and seats released' });
   } catch (err) {
     next(err);

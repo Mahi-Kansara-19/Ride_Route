@@ -981,8 +981,8 @@ a {
 }
 
 .rr-legend-sample.booked {
-  background: #E2E8F0;
-  border: 1.5px solid #CBD5E1;
+  background: #FEE2E2;
+  border: 1.5px solid #EF4444;
 }
 
 /* Realistic Bus Cabin Layout */
@@ -1075,9 +1075,9 @@ a {
 }
 
 .rr-seat-btn.booked {
-  background: #E2E8F0;
-  border: 1.5px solid #CBD5E1;
-  color: #94A3B8;
+  background: #FEE2E2;
+  border: 1.5px solid #EF4444;
+  color: #DC2626;
   cursor: not-allowed;
 }
 
