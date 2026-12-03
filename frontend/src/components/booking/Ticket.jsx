@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useParams, useLocation, Link, useNavigate } from 'react-router-dom';
 import { jsPDF } from 'jspdf';
+import { getBooking } from '../../api';
+import { openRazorpayCheckout } from '../../utils/razorpayCheckout';
 
 export default function Ticket() {
   const { bookingId } = useParams();
@@ -10,8 +12,27 @@ export default function Ticket() {
   const [ticket, setTicket] = useState(location.state?.ticket || null);
   const [showWhatsappModal, setShowWhatsappModal] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [retryingPayment, setRetryingPayment] = useState(false);
+  const [paymentFeedback, setPaymentFeedback] = useState('');
 
   useEffect(() => {
+    const token = localStorage.getItem('token');
+    const isObjectId = /^[0-9a-fA-F]{24}$/.test(bookingId || '');
+
+    if (token && isObjectId) {
+      getBooking(bookingId)
+        .then((serverBooking) => {
+          setTicket((prev) => ({
+            ...prev,
+            ...serverBooking,
+            bookingId: serverBooking._id || bookingId,
+          }));
+        })
+        .catch(() => {
+          // Keep existing state or fall back to localStorage below
+        });
+    }
+
     if (!ticket) {
       // Look up in localStorage
       const cached = localStorage.getItem(`ticket_${bookingId}`);
@@ -120,36 +141,112 @@ export default function Ticket() {
 
   const bus = ticket.bus || {};
   const depDate = bus.departureTime ? new Date(bus.departureTime) : new Date();
+  const ticketStatus = (ticket.status || 'CONFIRMED').toUpperCase();
+  const ticketPaymentStatus = (
+    ticket.paymentStatus || (ticketStatus === 'CONFIRMED' ? 'successful' : 'pending')
+  ).toLowerCase();
+  const isUnpaid =
+    ticketStatus === 'PENDING' ||
+    ticketStatus === 'FAILED' ||
+    ticketPaymentStatus === 'pending' ||
+    ticketPaymentStatus === 'failed';
+  const displayBookingId = ticket.bookingId || ticket._id || bookingId;
+
+  const handleRetryFromTicket = async () => {
+    const targetId = ticket._id || ticket.bookingId || bookingId;
+    if (!targetId) return;
+    setRetryingPayment(true);
+    setPaymentFeedback('');
+
+    await openRazorpayCheckout({
+      bookingId: targetId,
+      bus,
+      prefill: {
+        name: ticket.passengers?.[0]?.name || '',
+        email: ticket.contact?.email || '',
+        contact: ticket.contact?.phone || '',
+      },
+      onVerifying: () => setPaymentFeedback('Verifying payment with server...'),
+      onSuccess: (verificationResult) => {
+        const updated = {
+          ...ticket,
+          ...(verificationResult?.booking || {}),
+          bookingId: targetId,
+          status: 'CONFIRMED',
+          paymentStatus: 'successful',
+          razorpayPaymentId: verificationResult?.paymentId,
+          transactionId: verificationResult?.paymentId,
+        };
+        setTicket(updated);
+        localStorage.setItem(`ticket_${targetId}`, JSON.stringify(updated));
+        setRetryingPayment(false);
+        setPaymentFeedback('');
+      },
+      onFailure: (msg) => {
+        setRetryingPayment(false);
+        setPaymentFeedback(msg || 'Payment failed. Please try again.');
+      },
+      onDismiss: () => {
+        setRetryingPayment(false);
+        setPaymentFeedback('Payment window closed before completion.');
+      },
+    });
+  };
 
   return (
     <div style={{ backgroundColor: 'var(--background)', padding: '50px 0 90px', minHeight: 'calc(100vh - 74px)' }}>
       <div className="rr-container">
-        {/* Success Alert Banner */}
+        {/* Status Alert Banner */}
         <div style={{ textAlign: 'center', marginBottom: '32px' }}>
           <div
             style={{
               width: '64px',
               height: '64px',
               borderRadius: '50%',
-              background: '#E8F5E9',
-              color: 'var(--success)',
+              background: isUnpaid ? '#FEF3C7' : '#E8F5E9',
+              color: isUnpaid ? '#B45309' : 'var(--success)',
               fontSize: '32px',
               fontWeight: 'bold',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               margin: '0 auto 16px',
-              boxShadow: '0 4px 14px rgba(22, 163, 106, 0.25)',
+              boxShadow: isUnpaid ? '0 4px 14px rgba(180, 83, 9, 0.2)' : '0 4px 14px rgba(22, 163, 106, 0.25)',
             }}
           >
-            ✓
+            {isUnpaid ? '⏳' : '✓'}
           </div>
           <h1 style={{ fontSize: '32px', color: 'var(--primary)', marginBottom: '8px' }}>
-            Booking Confirmed!
+            {ticketStatus === 'FAILED'
+              ? 'Payment Failed'
+              : isUnpaid
+                ? 'Payment Pending'
+                : ticketStatus === 'CANCELLED'
+                  ? 'Booking Cancelled'
+                  : 'Booking Confirmed!'}
           </h1>
-          <p style={{ fontSize: '16px', maxWidth: '540px', margin: '0 auto' }}>
-            Your bus reservation is secured. An SMS and email confirmation have been dispatched with your e-ticket details.
+          <p style={{ fontSize: '16px', maxWidth: '560px', margin: '0 auto' }}>
+            {isUnpaid
+              ? 'Your seats are temporarily reserved, but payment has not been verified yet. Complete payment to confirm your boarding pass.'
+              : 'Your bus reservation is secured. An SMS and email confirmation have been dispatched with your e-ticket details.'}
           </p>
+          {paymentFeedback && (
+            <p style={{ marginTop: '12px', color: '#B91C1C', fontWeight: 600, fontSize: '14px' }}>
+              {paymentFeedback}
+            </p>
+          )}
+          {isUnpaid && ticketStatus !== 'CANCELLED' && (
+            <div style={{ marginTop: '18px' }}>
+              <button
+                type="button"
+                onClick={handleRetryFromTicket}
+                className="btn btn-accent btn-lg"
+                disabled={retryingPayment}
+              >
+                {retryingPayment ? 'Opening Razorpay...' : `Retry Payment — ₹${ticket.totalFare}`}
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Boarding Pass Style Digital Ticket Card */}
@@ -169,11 +266,17 @@ export default function Ticket() {
             </div>
 
             <div style={{ textAlign: 'right' }}>
-              <span className="badge badge-success" style={{ backgroundColor: '#ffffff', color: 'var(--success)' }}>
-                CONFIRMED
+              <span
+                className="badge badge-success"
+                style={{
+                  backgroundColor: '#ffffff',
+                  color: isUnpaid ? '#B45309' : ticketStatus === 'CANCELLED' ? '#B91C1C' : 'var(--success)',
+                }}
+              >
+                {ticketStatus}
               </span>
               <div style={{ fontSize: '12px', marginTop: '6px', opacity: 0.9 }}>
-                ID: <strong>{ticket.bookingId}</strong>
+                ID: <strong>{displayBookingId}</strong>
               </div>
             </div>
           </div>
@@ -268,7 +371,8 @@ export default function Ticket() {
               <div>
                 <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>Transaction Reference:</div>
                 <div style={{ fontSize: '13px', fontFamily: 'monospace', fontWeight: 700, color: 'var(--primary)' }}>
-                  {ticket.transactionId}
+                  {ticket.razorpayPaymentId || ticket.transactionId}
+                  {ticket.paymentMethod ? ` (${String(ticket.paymentMethod).toUpperCase()})` : ''}
                 </div>
                 <div style={{ fontSize: '11px', color: '#94A3B8', marginTop: '4px' }}>
                   Please present this digital pass along with a valid ID during boarding.

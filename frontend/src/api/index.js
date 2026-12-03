@@ -27,6 +27,17 @@ export const login = async (email, password) => {
   return data;
 };
 
+export const adminLogin = async (email, password) => {
+  const { data } = await axios.post(`${API_BASE}/auth/admin/login`, { email, password });
+  if (data.token) {
+    localStorage.setItem('token', data.token);
+  }
+  if (data.user) {
+    localStorage.setItem('user', JSON.stringify(data.user));
+  }
+  return data;
+};
+
 export const getProfile = async () => {
   try {
     const { data } = await axios.get(`${API_BASE}/users/me`, { headers: authHeaders() });
@@ -81,15 +92,20 @@ export const listBookings = async () => {
   return data;
 };
 
+export const getBooking = async (bookingId) => {
+  const { data } = await axios.get(`${API_BASE}/bookings/${bookingId}`, { headers: authHeaders() });
+  return data;
+};
+
 export const cancelBooking = async (bookingId) => {
   const { data } = await axios.delete(`${API_BASE}/bookings/${bookingId}`, { headers: authHeaders() });
   return data;
 };
 
-export const createPaymentOrder = async (amount) => {
+export const createPaymentOrder = async (bookingId) => {
   const { data } = await axios.post(
     `${API_BASE}/payments/create-order`,
-    { amount },
+    { bookingId },
     { headers: authHeaders() }
   );
   return data;
@@ -98,6 +114,15 @@ export const createPaymentOrder = async (amount) => {
 export const verifyPayment = async (payload) => {
   const { data } = await axios.post(
     `${API_BASE}/payments/verify`,
+    payload,
+    { headers: authHeaders() }
+  );
+  return data;
+};
+
+export const reportPaymentFailure = async (payload) => {
+  const { data } = await axios.post(
+    `${API_BASE}/payments/failure`,
     payload,
     { headers: authHeaders() }
   );

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
-import { getBus, createBooking, createPaymentOrder, verifyPayment } from '../../api';
+import { getBus, createBooking } from '../../api';
+import { openRazorpayCheckout } from '../../utils/razorpayCheckout';
 import { getRouteHalts } from '../../utils/routeStops';
 import { getBusPricing } from '../../utils/farePricing';
 
@@ -28,14 +29,12 @@ export default function BookingWizard() {
     phone: '9876543210',
   });
 
-  // Payment mock state
-  const [payment, setPayment] = useState({
-    cardNumber: '4532 •••• •••• 8892',
-    cardHolder: 'RAHUL SHARMA',
-    expiry: '12/28',
-    cvv: '882',
-  });
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
+  const [pendingBookingId, setPendingBookingId] = useState(null);
+  const [confirmedBookingFare, setConfirmedBookingFare] = useState(null);
+  const [paymentStage, setPaymentStage] = useState('');
+  const [paymentError, setPaymentError] = useState('');
+  const [paymentInfo, setPaymentInfo] = useState('');
 
   useEffect(() => {
     // Always fetch live bus details from backend so availableSeats / bookedSeats are up-to-date
@@ -130,106 +129,140 @@ export default function BookingWizard() {
     setStep(3);
   };
 
-  // Step 4 Final Booking Confirmation (Razorpay + fallback)
-  const finalizeBooking = async (paymentRef) => {
-    const bookingPayload = {
-      busId: bus?._id || bus?.busId || 'RR-BUS-01',
-      seats: selectedSeats,
-      passengers: passengers.map((p) => ({
-        name: p.name,
-        age: parseInt(p.age, 10),
-        gender: p.gender,
-      })),
-    };
-
-    try {
-      const result = await createBooking(bookingPayload.busId, bookingPayload.seats, bookingPayload.passengers);
-      const bookingId = result?.booking?._id || result?._id || `RR-${Math.floor(100000 + Math.random() * 900000)}`;
-      const confirmedTicket = {
-        bookingId,
-        transactionId: paymentRef || result?.booking?.transactionId || `TXN-${Date.now().toString(36).toUpperCase()}`,
-        bus,
-        seats: selectedSeats,
-        passengers,
-        totalFare: totalAmount,
-        contact,
-        createdAt: new Date().toISOString(),
-      };
-      localStorage.setItem(`ticket_${bookingId}`, JSON.stringify(confirmedTicket));
-      const savedBookings = JSON.parse(localStorage.getItem('my_bookings') || '[]');
-      savedBookings.unshift(confirmedTicket);
-      localStorage.setItem('my_bookings', JSON.stringify(savedBookings));
-      setIsProcessingPayment(false);
-      navigate(`/ticket/${bookingId}`, { state: { ticket: confirmedTicket } });
-    } catch (err) {
-      const status = err?.response?.status;
-      const errMsg = err?.response?.data?.error;
-      if (status === 401) {
-        localStorage.removeItem('token');
-        alert('Your session has expired. Please log in again to complete your booking.');
-        setIsProcessingPayment(false);
-        navigate('/login');
-        return;
-      }
-      if (status === 409 || status === 400) {
-        setSeatError(errMsg || 'This seat is already booked. Please select another seat.');
-        setSelectedSeats([]);
-        setPassengers([]);
-        setStep(1);
-        getBus(busId).then((data) => {
-          setBus(data);
-          if (Array.isArray(data.availableSeats)) {
-            const allSeats = Array.from({ length: data.totalSeats || 28 }, (_, i) => i + 1);
-            setBookedSeats(allSeats.filter((s) => !data.availableSeats.includes(s)));
-          }
-        }).catch(() => {});
-        setIsProcessingPayment(false);
-        return;
-      }
-      alert(errMsg || 'Booking failed. Please ensure you are logged in and try again.');
-      setIsProcessingPayment(false);
-    }
-  };
-
+  // Step 4: Create booking once (if not already created) and launch Razorpay Standard Checkout
   const handleCompleteBooking = async () => {
+    const token = localStorage.getItem('token');
+    if (!token) {
+      alert('Please log in to complete your booking and payment.');
+      navigate('/login');
+      return;
+    }
+
+    setPaymentError('');
+    setPaymentInfo('');
     setIsProcessingPayment(true);
-    try {
-      const order = await createPaymentOrder(totalAmount);
-      if (order?.keyId && window.Razorpay) {
-        const options = {
-          key: order.keyId,
-          amount: order.amount,
-          currency: order.currency || 'INR',
-          name: 'RideRoute',
-          description: `${bus?.source} to ${bus?.destination} (${selectedSeats.length} seat${selectedSeats.length > 1 ? 's' : ''})`,
-          order_id: order.orderId,
-          prefill: {
-            name: passengers[0]?.name || payment.cardHolder,
-            email: contact.email,
-            contact: contact.phone,
-          },
-          theme: { color: '#2864D8' },
-          handler: async (response) => {
-            try {
-              const verified = await verifyPayment(response);
-              await finalizeBooking(verified.paymentId || response.razorpay_payment_id);
-            } catch (e) {
-              alert('Payment verification failed. Please try again.');
-              setIsProcessingPayment(false);
-            }
-          },
-          modal: {
-            ondismiss: () => setIsProcessingPayment(false),
-          },
-        };
-        const rzp = new window.Razorpay(options);
-        rzp.open();
+
+    let activeBookingId = pendingBookingId;
+    let payableFare = confirmedBookingFare ?? totalAmount;
+
+    if (!activeBookingId) {
+      setPaymentStage('Reserving seats & creating booking...');
+      const bookingPayload = {
+        busId: bus?._id || bus?.busId,
+        seats: selectedSeats,
+        passengers: passengers.map((p) => ({
+          name: p.name,
+          age: parseInt(p.age, 10),
+          gender: p.gender,
+        })),
+      };
+
+      try {
+        const result = await createBooking(
+          bookingPayload.busId,
+          bookingPayload.seats,
+          bookingPayload.passengers
+        );
+        activeBookingId = result?.booking?._id || result?._id;
+        if (!activeBookingId) {
+          throw new Error('Server did not return a booking ID');
+        }
+        payableFare = result?.booking?.totalFare ?? totalAmount;
+        setPendingBookingId(activeBookingId);
+        setConfirmedBookingFare(payableFare);
+      } catch (err) {
+        const status = err?.response?.status;
+        const errMsg = err?.response?.data?.error;
+        if (status === 401) {
+          localStorage.removeItem('token');
+          alert('Your session has expired. Please log in again to complete your booking.');
+          setIsProcessingPayment(false);
+          setPaymentStage('');
+          navigate('/login');
+          return;
+        }
+        if (status === 409 || status === 400) {
+          setSeatError(errMsg || 'This seat is already booked. Please select another seat.');
+          setSelectedSeats([]);
+          setPassengers([]);
+          setStep(1);
+          getBus(busId)
+            .then((data) => {
+              setBus(data);
+              if (Array.isArray(data.availableSeats)) {
+                const allSeats = Array.from({ length: data.totalSeats || 28 }, (_, i) => i + 1);
+                setBookedSeats(allSeats.filter((s) => !data.availableSeats.includes(s)));
+              }
+            })
+            .catch(() => {});
+          setIsProcessingPayment(false);
+          setPaymentStage('');
+          return;
+        }
+        setPaymentError(errMsg || err?.message || 'Unable to create booking. Please try again.');
+        setIsProcessingPayment(false);
+        setPaymentStage('');
         return;
       }
-      await finalizeBooking(order?.orderId);
-    } catch (err) {
-      await finalizeBooking(`rzp_demo_${Date.now()}`);
     }
+
+    setPaymentStage('Creating Razorpay order...');
+    await openRazorpayCheckout({
+      bookingId: activeBookingId,
+      bus,
+      prefill: {
+        name: passengers[0]?.name || '',
+        email: contact.email,
+        contact: contact.phone,
+      },
+      onOrderCreated: () => {
+        setPaymentStage('Opening Razorpay Checkout...');
+      },
+      onVerifying: () => {
+        setPaymentStage('Verifying payment with server...');
+      },
+      onSuccess: (verificationResult) => {
+        const serverBooking = verificationResult?.booking || {};
+        const confirmedTicket = {
+          bookingId: activeBookingId,
+          _id: activeBookingId,
+          transactionId: verificationResult?.paymentId || serverBooking.transactionId,
+          razorpayOrderId: serverBooking.razorpayOrderId,
+          razorpayPaymentId: verificationResult?.paymentId || serverBooking.razorpayPaymentId,
+          paymentStatus: serverBooking.paymentStatus || 'successful',
+          paymentMethod: serverBooking.paymentMethod,
+          paymentTimestamp: serverBooking.paymentTimestamp,
+          status: serverBooking.status || 'CONFIRMED',
+          bus: serverBooking.bus || bus,
+          seats: selectedSeats,
+          passengers,
+          totalFare: serverBooking.totalFare ?? payableFare,
+          contact,
+          createdAt: serverBooking.createdAt || new Date().toISOString(),
+        };
+        localStorage.setItem(`ticket_${activeBookingId}`, JSON.stringify(confirmedTicket));
+        const savedBookings = JSON.parse(localStorage.getItem('my_bookings') || '[]').filter(
+          (b) => (b.bookingId || b._id) !== activeBookingId
+        );
+        savedBookings.unshift(confirmedTicket);
+        localStorage.setItem('my_bookings', JSON.stringify(savedBookings));
+        setIsProcessingPayment(false);
+        setPaymentStage('');
+        navigate(`/ticket/${activeBookingId}`, { state: { ticket: confirmedTicket } });
+      },
+      onFailure: (message) => {
+        setIsProcessingPayment(false);
+        setPaymentStage('');
+        setPaymentError(message || 'Payment failed. Please retry payment.');
+      },
+      onDismiss: () => {
+        setIsProcessingPayment(false);
+        setPaymentStage('');
+        setPaymentInfo(
+          'Payment window was closed before completing payment. Your seats are reserved as pending — click Retry Payment to finish.'
+        );
+      },
+    });
   };
 
   if (loading) {
@@ -531,92 +564,142 @@ export default function BookingWizard() {
                   Pay securely via UPI, Credit/Debit Card, NetBanking, or Wallets powered by Razorpay.
                 </p>
 
-                {/* Mock Card Preview Graphic */}
+                {/* Payable Summary Card */}
                 <div
                   style={{
                     background: 'linear-gradient(135deg, #142B4A 0%, #2864D8 100%)',
                     borderRadius: '16px',
                     padding: '24px',
                     color: '#fff',
-                    maxWidth: '380px',
-                    margin: '0 auto 28px',
+                    marginBottom: '24px',
                     boxShadow: 'var(--shadow-lg)',
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '28px' }}>
-                    <span style={{ fontSize: '14px', fontWeight: 700, letterSpacing: '1px' }}>RIDEROUTE PAY</span>
-                    <span style={{ fontSize: '18px', fontWeight: 800 }}>VISA</span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
+                    <span style={{ fontSize: '13px', fontWeight: 700, letterSpacing: '1px', color: '#93C5FD' }}>
+                      RIDEROUTE SECURE PAY
+                    </span>
+                    <span className="badge" style={{ background: 'rgba(255,255,255,0.16)', color: '#fff' }}>
+                      INR
+                    </span>
                   </div>
-                  <div style={{ fontSize: '20px', letterSpacing: '2px', fontFamily: 'monospace', marginBottom: '20px' }}>
-                    {payment.cardNumber}
+                  <div style={{ fontSize: '13px', color: '#CBD5E1', marginBottom: '4px' }}>
+                    Total Payable Amount ({selectedSeats.length} seat{selectedSeats.length > 1 ? 's' : ''} incl. 5% GST)
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
-                    <div>
-                      <div style={{ color: '#93C5FD', fontSize: '10px' }}>CARDHOLDER</div>
-                      <div style={{ fontWeight: 600 }}>{payment.cardHolder}</div>
-                    </div>
-                    <div>
-                      <div style={{ color: '#93C5FD', fontSize: '10px' }}>EXPIRES</div>
-                      <div style={{ fontWeight: 600 }}>{payment.expiry}</div>
-                    </div>
+                  <div style={{ fontSize: '34px', fontWeight: 800, marginBottom: '16px' }}>
+                    ₹{confirmedBookingFare ?? totalAmount}
                   </div>
-                </div>
-
-                {/* Payment Fields */}
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '16px', marginBottom: '24px' }}>
-                  <div className="form-group">
-                    <label className="form-label">Card Number</label>
-                    <input
-                      type="text"
-                      className="form-input"
-                      value={payment.cardNumber}
-                      onChange={(e) => setPayment({ ...payment, cardNumber: e.target.value })}
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Name on Card</label>
-                    <input
-                      type="text"
-                      className="form-input"
-                      value={payment.cardHolder}
-                      onChange={(e) => setPayment({ ...payment, cardHolder: e.target.value })}
-                    />
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
-                    <div className="form-group">
-                      <label className="form-label">Expiry Date</label>
-                      <input
-                        type="text"
-                        className="form-input"
-                        placeholder="MM/YY"
-                        value={payment.expiry}
-                        onChange={(e) => setPayment({ ...payment, expiry: e.target.value })}
-                      />
-                    </div>
-                    <div className="form-group">
-                      <label className="form-label">CVV</label>
-                      <input
-                        type="password"
-                        maxLength="3"
-                        className="form-input"
-                        value={payment.cvv}
-                        onChange={(e) => setPayment({ ...payment, cvv: e.target.value })}
-                      />
-                    </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', fontSize: '12px' }}>
+                    {['UPI / QR', 'Debit & Credit Cards', 'NetBanking', 'Wallets'].map((method) => (
+                      <span
+                        key={method}
+                        style={{
+                          background: 'rgba(255,255,255,0.14)',
+                          padding: '4px 10px',
+                          borderRadius: '999px',
+                          color: '#E2E8F0',
+                        }}
+                      >
+                        {method}
+                      </span>
+                    ))}
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', gap: '12px', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <button type="button" onClick={() => setStep(2)} className="btn btn-outline" disabled={isProcessingPayment}>
-                    ← Back to Passengers
-                  </button>
+                {pendingBookingId && (
+                  <div
+                    style={{
+                      background: '#F8FAFC',
+                      border: '1px solid var(--border)',
+                      borderRadius: '10px',
+                      padding: '12px 16px',
+                      fontSize: '13px',
+                      color: 'var(--text-secondary)',
+                      marginBottom: '16px',
+                    }}
+                  >
+                    Booking Reference: <strong style={{ color: 'var(--primary)' }}>#{pendingBookingId}</strong> • Seats{' '}
+                    <strong>{selectedSeats.join(', ')}</strong> reserved pending payment verification.
+                  </div>
+                )}
+
+                {isProcessingPayment && paymentStage && (
+                  <div
+                    style={{
+                      background: '#EFF6FF',
+                      border: '1px solid #BFDBFE',
+                      color: '#1D4ED8',
+                      borderRadius: '10px',
+                      padding: '12px 16px',
+                      fontSize: '14px',
+                      fontWeight: 600,
+                      marginBottom: '16px',
+                    }}
+                  >
+                    ⏳ {paymentStage}
+                  </div>
+                )}
+
+                {paymentError && (
+                  <div
+                    style={{
+                      background: '#FEF2F2',
+                      border: '1px solid #FECACA',
+                      color: '#B91C1C',
+                      borderRadius: '10px',
+                      padding: '12px 16px',
+                      fontSize: '14px',
+                      fontWeight: 600,
+                      marginBottom: '16px',
+                    }}
+                  >
+                    ✕ {paymentError}
+                  </div>
+                )}
+
+                {paymentInfo && !paymentError && (
+                  <div
+                    style={{
+                      background: '#FFFBEB',
+                      border: '1px solid #FDE68A',
+                      color: '#92400E',
+                      borderRadius: '10px',
+                      padding: '12px 16px',
+                      fontSize: '14px',
+                      fontWeight: 600,
+                      marginBottom: '16px',
+                    }}
+                  >
+                    ⚠️ {paymentInfo}
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', gap: '12px', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap' }}>
+                  {!pendingBookingId ? (
+                    <button type="button" onClick={() => setStep(2)} className="btn btn-outline" disabled={isProcessingPayment}>
+                      ← Back to Passengers
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => navigate('/dashboard')}
+                      className="btn btn-outline"
+                      disabled={isProcessingPayment}
+                    >
+                      View in My Bookings
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleCompleteBooking}
                     className="btn btn-accent btn-lg"
                     disabled={isProcessingPayment}
                   >
-                    {isProcessingPayment ? 'Opening Razorpay...' : `Pay ₹${totalAmount} via Razorpay`}
+                    {isProcessingPayment
+                      ? paymentStage || 'Processing...'
+                      : pendingBookingId
+                        ? `Retry Payment — ₹${confirmedBookingFare ?? totalAmount}`
+                        : `Pay Now — ₹${totalAmount}`}
                   </button>
                 </div>
               </div>
