@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
+import { INDIAN_CITIES, isValidIndianCity } from '../utils/indianCities';
 
 export default function Home() {
   const navigate = useNavigate();
@@ -10,6 +11,7 @@ export default function Home() {
     destination: '',
     date: today,
   });
+  const [searchError, setSearchError] = useState('');
 
   const handleSwap = () => {
     setForm((prev) => ({
@@ -21,10 +23,24 @@ export default function Home() {
 
   const handleSearch = (e) => {
     e.preventDefault();
-    if (!form.source || !form.destination || !form.date) return;
+    setSearchError('');
+    const src = form.source.trim();
+    const dest = form.destination.trim();
+    if (!src || !dest || !form.date) return;
+
+    if (!isValidIndianCity(src) || !isValidIndianCity(dest)) {
+      setSearchError('Please enter valid Indian cities (e.g., Ahmedabad, Mumbai, Surat, Pune, Delhi, Jaipur, Bengaluru, Hyderabad).');
+      return;
+    }
+
+    if (src.toLowerCase() === dest.toLowerCase()) {
+      setSearchError('Origin and destination cities cannot be identical.');
+      return;
+    }
+
     const params = new URLSearchParams({
-      source: form.source.trim(),
-      destination: form.destination.trim(),
+      source: src,
+      destination: dest,
       date: form.date,
     });
     navigate(`/search?${params.toString()}`);
@@ -216,10 +232,11 @@ export default function Home() {
                 <div style={{ position: 'relative' }}>
                   <input
                     type="text"
+                    list="indian-cities"
                     className="form-input"
                     placeholder="e.g. Ahmedabad, Mumbai"
                     value={form.source}
-                    onChange={(e) => setForm({ ...form, source: e.target.value })}
+                    onChange={(e) => { setSearchError(''); setForm({ ...form, source: e.target.value }); }}
                     required
                   />
                 </div>
@@ -243,10 +260,11 @@ export default function Home() {
                 <div style={{ position: 'relative' }}>
                   <input
                     type="text"
+                    list="indian-cities"
                     className="form-input"
                     placeholder="e.g. Mumbai, Pune, Surat"
                     value={form.destination}
-                    onChange={(e) => setForm({ ...form, destination: e.target.value })}
+                    onChange={(e) => { setSearchError(''); setForm({ ...form, destination: e.target.value }); }}
                     required
                   />
                 </div>
@@ -276,6 +294,18 @@ export default function Home() {
                 </button>
               </div>
             </form>
+
+            <datalist id="indian-cities">
+              {INDIAN_CITIES.map((city) => (
+                <option key={city} value={city} />
+              ))}
+            </datalist>
+
+            {searchError && (
+              <div style={{ marginTop: '14px', padding: '10px 14px', borderRadius: '8px', background: '#FEF2F2', border: '1px solid #FECACA', color: '#DC2626', fontSize: '13px', fontWeight: 600 }}>
+                ⚠️ {searchError}
+              </div>
+            )}
 
             {/* Quick City Tags */}
             <div className="rr-city-tags">

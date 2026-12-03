@@ -3,6 +3,7 @@ import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { searchBuses } from '../../api';
 import { getRouteHalts } from '../../utils/routeStops';
 import { getBusPricing } from '../../utils/farePricing';
+import { INDIAN_CITIES, isValidIndianCity } from '../../utils/indianCities';
 
 export default function Search() {
   const navigate = useNavigate();
@@ -31,17 +32,27 @@ export default function Search() {
   const fetchBuses = async (src, dest, dt) => {
     setLoading(true);
     setError('');
+
+    if (!isValidIndianCity(src) || !isValidIndianCity(dest)) {
+      setBuses([]);
+      setError(`"${src}" or "${dest}" is not a valid Indian city. Please select valid Indian cities (e.g. Ahmedabad, Mumbai, Surat, Pune, Delhi, Jaipur, Bengaluru, Hyderabad).`);
+      setLoading(false);
+      return;
+    }
+
+    if (src.trim().toLowerCase() === dest.trim().toLowerCase()) {
+      setBuses([]);
+      setError('Origin and destination cities cannot be identical.');
+      setLoading(false);
+      return;
+    }
+
     try {
-      const data = await searchBuses(src, dest, dt);
-      if (Array.isArray(data) && data.length > 0) {
-        setBuses(data);
-      } else {
-        // High quality fallback demonstration dataset for any city pair so the UI is always functional & impressive
-        setBuses(generateMockBuses(src, dest, dt));
-      }
+      const data = await searchBuses(src.trim(), dest.trim(), dt);
+      setBuses(Array.isArray(data) ? data : []);
     } catch (err) {
-      console.log('Search fallback to demo buses for route:', err);
-      setBuses(generateMockBuses(src, dest, dt));
+      setBuses([]);
+      setError('Could not connect to the bus search server. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -116,6 +127,7 @@ export default function Search() {
               <label className="form-label">From</label>
               <input
                 type="text"
+                list="indian-cities"
                 className="form-input"
                 value={form.source}
                 onChange={(e) => setForm({ ...form, source: e.target.value })}
@@ -126,6 +138,7 @@ export default function Search() {
               <label className="form-label">To</label>
               <input
                 type="text"
+                list="indian-cities"
                 className="form-input"
                 value={form.destination}
                 onChange={(e) => setForm({ ...form, destination: e.target.value })}
@@ -148,6 +161,11 @@ export default function Search() {
               </button>
             </div>
           </form>
+          <datalist id="indian-cities">
+            {INDIAN_CITIES.map((city) => (
+              <option key={city} value={city} />
+            ))}
+          </datalist>
         </div>
 
         {/* Layout: Sidebar Filter + Results */}
@@ -263,6 +281,19 @@ export default function Search() {
               <div className="card" style={{ padding: '60px', textAlign: 'center' }}>
                 <div style={{ fontSize: '24px', marginBottom: '12px' }}>🚍 Searching best buses...</div>
                 <p>Retrieving live schedules and seat availability.</p>
+              </div>
+            ) : error ? (
+              <div className="card" style={{ padding: '48px', textAlign: 'center', borderColor: '#FECACA', background: '#FEF2F2' }}>
+                <h3 style={{ color: '#DC2626' }}>Invalid Search</h3>
+                <p style={{ marginTop: '8px', marginBottom: '20px', color: '#991B1B' }}>
+                  {error}
+                </p>
+                <button
+                  onClick={() => navigate('/')}
+                  className="btn btn-primary"
+                >
+                  Back to Home Search
+                </button>
               </div>
             ) : filteredBuses.length === 0 ? (
               <div className="card" style={{ padding: '60px', textAlign: 'center' }}>
